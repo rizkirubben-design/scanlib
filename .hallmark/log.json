@@ -1,0 +1,26 @@
+[
+ {
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "dose",
+  "axes": "light/grotesk-sans/chromatic-green",
+  "hero": "none",
+  "nav": "compact top bar",
+  "footer": "none",
+  "imagery": "working product UI",
+  "photos": [],
+  "entry": "scan-first inventory MVP",
+  "fingerprint": "topbar/scanner/table/queue/forms",
+  "sections": [
+   "scanner workbench",
+   "catalog table",
+   "label queue",
+   "settings forms"
+  ],
+  "signature": "scanner workbench",
+  "waived": [],
+  "prompt": "Production-ready scan-first Indonesian library inventory MVP",
+  "date": "2026-11-25",
+  "mode": "build"
+ }
+]

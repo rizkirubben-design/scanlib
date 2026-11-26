@@ -12,9 +12,21 @@
 
 # testing
 /coverage
+/test-results/
+/playwright-report/
+/.playwright-mcp/
+
+# Local agent state and logs (not application source)
+/.pi/
+
+# design review captures
+/.hallmark/shots/
+/.hallmark/*.png
 
 # next.js
 /.next/
+/.next-e2e/
+/.next-build/
 /out/
 
 # production
@@ -32,6 +44,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
 # vercel
 .vercel

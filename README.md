@@ -1,36 +1,201 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Scanlib
 
-## Getting Started
+Sistem inventaris dan sirkulasi perpustakaan berbasis pemindaian untuk mencatat judul, melacak setiap eksemplar fisik, mencetak label QR atau Code 128, serta melayani peminjaman. Implementasi mencakup Fase 1 dan Fase 2 dari PRD di repositori ini.
 
-First, run the development server:
+## Fitur MVP
+
+- Kamera browser untuk QR, EAN-13, dan Code 128
+- Input scanner USB dengan fokus otomatis dan eksekusi saat `Enter`
+- Normalisasi ISBN-10 ke ISBN-13
+- Pencarian lokal, Open Library, lalu Google Books dengan batas total tiga detik
+- Input manual dan peringatan judul serupa
+- Pemisahan judul (`books`) dan eksemplar (`book_copies`)
+- `copy_code` atomik dengan format `KATEGORI-YY-NNNN`
+- Katalog, filter stok, kondisi, lokasi, dan status
+- PDF Grid A4 atau thermal 50 × 30 mm
+- Supabase Auth, RLS, dan tiga peran: `admin`, `staff`, `member`
+- Manifest PWA dan antarmuka responsif berbahasa Indonesia
+
+## Stack
+
+- Next.js 16 App Router dan React 19
+- Tailwind CSS 4
+- Supabase PostgreSQL dan Auth
+- ZXing untuk pembacaan barcode
+- bwip-js dan pdf-lib untuk label
+- Vitest dan Playwright
+
+## Menjalankan secara lokal
+
+1. Salin `.env.example` menjadi `.env.local`.
+2. Isi URL dan publishable key dari Supabase Project Settings.
+3. Terapkan migrasi database.
+4. Jalankan aplikasi.
 
 ```bash
+npm install
+npx supabase@latest login
+npx supabase@latest link --project-ref YOUR_PROJECT_REF
+npx supabase@latest db push
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Kamera browser memerlukan `localhost` atau HTTPS. Untuk melihat empty state tanpa Supabase pada mesin lokal, jalankan dengan `SCANLIB_DEMO_MODE=true`. Mode ini hanya aktif di development dan tidak menyimpan data.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Konfigurasi Supabase Auth
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. Nonaktifkan public sign-up di Supabase Auth.
+2. Atur Site URL sesuai `NEXT_PUBLIC_SITE_URL`.
+3. Tambahkan `https://domain-anda/auth/callback` pada Redirect URLs.
+4. Undang pengguna melalui Auth Users di Supabase Dashboard. Akun baru mendapat peran `member`; metadata Auth tidak dapat memberikan akses petugas.
+5. Jadikan akun pertama sebagai admin melalui SQL Editor:
 
-## Learn More
+```sql
+update public.profiles
+set role = 'admin'
+where id = (
+  select id from auth.users where email = 'admin@example.com'
+);
+```
 
-To learn more about Next.js, take a look at the following resources:
+Trigger migrasi otomatis membuat baris `profiles` untuk setiap pengguna baru. Aplikasi tidak memakai service-role key saat runtime. Setelah bootstrap admin pertama, kelola peran dan status aktif melalui bagian **Akun dan peran** di `/settings`.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## RBAC: tiga peran sesuai persona PRD
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Akses | `admin` — Pustakawan utama | `staff` — Petugas sirkulasi | `member` — Anggota/pengunjung |
+| --- | --- | --- | --- |
+| Ringkasan (`/dashboard`) | Baca | Baca | Tidak |
+| Katalog internal dan detail stok (`/catalog`) | Baca dan kelola | Baca saja | Tidak |
+| Input buku, tambah kopi, kondisi/rak (`/scan`) | Ya | Tidak | Tidak |
+| Cetak dan konfirmasi label (`/labels`) | Ya | Tidak | Tidak |
+| Pinjam, kembali, riwayat/keterlambatan (`/circulation`) | Ya | Ya | Tidak |
+| Kategori, rak, kebijakan, akses akun (`/settings`) | Ya | Tidak | Tidak |
+| OPAC read-only (`/opac`) | Ya | Ya | Ya, juga tanpa login |
+| Halaman awal setelah masuk | `/dashboard` | `/circulation` | `/opac` |
 
-## Deploy on Vercel
+Peran diambil dari `profiles` pada setiap permintaan, bukan dari metadata pengguna atau klaim peran JWT. Akun nonaktif, profil hilang, atau peran tidak dikenal tidak mendapat akses manajemen. Semua halaman, DAL, Server Actions, dan API memverifikasi izin; API mengembalikan `401` tanpa sesi dan `403` bila peran tidak sesuai. RLS dan RPC database tetap melindungi akses PostgREST langsung. Anggota tidak dapat membaca riwayat/kontak peminjam, konfigurasi internal, atau profil pengguna lain.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Hanya admin aktif yang dapat mengubah peran/status akun melalui RPC `update_user_access`. Update langsung ke `profiles` dari client ditolak. Admin tidak dapat menurunkan peran atau menonaktifkan akun sendiri; minimal satu admin aktif dipertahankan. Perubahan akses diserialisasi dan diverifikasi ulang di database. Pemulihan kata sandi tersedia untuk semua peran akun aktif.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### Menerapkan migrasi RBAC
+
+Terapkan kedua migrasi berikut **sebelum** menjalankan versi aplikasi ini:
+
+- `supabase/migrations/202611250003_add_member_role.sql`
+- `supabase/migrations/202611250004_role_based_access.sql`
+
+```bash
+npx supabase@latest db push
+```
+
+Penambahan enum dan kebijakan dipisahkan agar nilai enum `member` sudah di-commit sebelum digunakan PostgreSQL. Peran admin/staff yang sudah ada dipertahankan; akun baru default anggota. Perubahan hak staff berlaku segera: inventaris dan label kini khusus admin.
+
+Untuk preview RBAC lokal/E2E, cookie `scanlib-demo-role` dapat berisi `admin`, `staff`, `member`, atau `anonymous` **hanya ketika** `SCANLIB_DEMO_MODE=true` di non-production. Cookie ini tidak dibaca saat memakai Supabase atau di production, dan demo tidak menyimpan data.
+
+## Variabel lingkungan
+
+| Nama | Wajib | Fungsi |
+| --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Ya | URL proyek Supabase |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Ya | Publishable key yang tunduk pada RLS |
+| `NEXT_PUBLIC_SITE_URL` | Ya | URL aplikasi dan callback pemulihan kata sandi |
+| `GOOGLE_BOOKS_API_KEY` | Tidak | Kuota fallback Google Books yang lebih stabil |
+| `SCANLIB_DEMO_MODE` | Tidak | Empty-state lokal tanpa koneksi database |
+
+### Mengapa publishable key, bukan secret key?
+
+`NEXT_PUBLIC_` berarti nilai dapat dimasukkan ke JavaScript browser saat `next build`; ini bukan tempat menyimpan rahasia. `lib/supabase/client.ts`, `lib/supabase/server.ts`, dan `lib/supabase/proxy.ts` menggunakan publishable key yang sama, dengan sesi pengguna dari Supabase Auth.
+
+- **Publishable key (`sb_publishable_...`)** mengidentifikasi aplikasi, bukan memberikan hak admin. Tanpa sesi, permintaan memakai role database `anon`; dengan JWT pengguna yang valid, permintaan memakai `authenticated`. Grants, RLS, dan pemeriksaan izin RPC tetap membatasi akses. Peran bisnis `admin`/`staff`/`member` berasal dari `profiles`, bukan dari API key.
+- **Secret key (`sb_secret_...`)** memberikan akses backend dengan role `service_role` yang melewati RLS. Key ini hanya untuk proses administratif tepercaya yang memiliki otorisasi sendiri, bukan untuk browser atau client SSR yang berjalan atas nama pengguna. Key legacy `service_role` juga tidak boleh dipakai di variabel publik.
+- Aplikasi ini tidak memerlukan secret key saat runtime. `next.config.ts` menolak key selain `sb_publishable_...` sebelum kompilasi agar key berprivilege tidak ikut dibundel. `lib/env.ts` juga menolak format key lain.
+- Publishable key aman diekspos **karena izin database dan RLS dikonfigurasi dengan benar**, bukan karena key disembunyikan. Jangan menonaktifkan RLS untuk mengatasi masalah koneksi.
+- Jika secret/service-role key pernah dimasukkan ke `NEXT_PUBLIC_`, repository, atau bundle yang dideploy, **rotasi/revoke key tersebut di Supabase**; mengganti variabel lalu redeploy saja tidak mencabut key yang sudah bocor.
+
+Referensi: [Supabase API keys](https://supabase.com/docs/guides/getting-started/api-keys) dan [Next.js environment variables](https://nextjs.org/docs/app/guides/environment-variables).
+
+## Database
+
+Migrasi berada di `supabase/migrations/`. Semua tabel publik memakai RLS. Fungsi `create_book_with_copies` menjalankan pembuatan judul, penguncian urutan, dan pembuatan beberapa eksemplar dalam satu transaksi. ISBN dan `copy_code` juga dilindungi constraint unik database.
+
+Kategori dan rak awal hanyalah konfigurasi yang dapat diganti di `/settings`. Migrasi tidak menambahkan buku atau angka katalog contoh.
+
+## Pemeriksaan kualitas
+
+```bash
+npm run lint
+npm run typecheck
+npm run test
+npm run build
+npm run test:e2e
+```
+
+Sebelum produksi, lakukan pengujian fisik berikut:
+
+- ISBN penerbit dengan Android Chrome dan iPhone Safari
+- Label QR dan Code 128 dengan kamera serta scanner USB
+- PDF dicetak pada skala 100% di A4 dan printer thermal target
+- Izin kamera diterima, ditolak, lalu dipulihkan
+- Open Library lambat atau tidak tersedia sehingga form manual terbuka
+- Pemindaian ISBN yang sama menambah eksemplar, bukan judul baru
+
+## Deployment
+
+Rekomendasi deployment adalah Vercel dan Supabase pada region terdekat. Terapkan migrasi sebelum versi aplikasi yang memakainya, simpan environment variables di platform, aktifkan backup Supabase, batasi Google Books API key, dan jalankan `npm run check` pada CI.
+
+### Deploy ke Vercel
+
+1. **Commit dan push implementasi aplikasi**, bukan hanya commit awal Create Next App. Periksa `git status --short` dan `git diff --cached --name-only`: folder `app/`, `components/`, `features/`, `lib/`, `supabase/`, `tests/`, `public/`, `proxy.ts`, konfigurasi, `package.json`, dan lockfile harus ikut commit. Sertakan `.env.example`, tetapi **jangan** `.env.local`, key rahasia, `node_modules/`, `.next*`, atau state/log `.pi/`.
+2. Di Vercel Project Settings, pastikan repository benar, **Production Branch** adalah `main`, **Root Directory** adalah root repository ini (folder yang berisi `package.json`), dan **Framework Preset** adalah **Next.js**. Gunakan Build Command `npm run build` dan biarkan Output Directory pada default framework. Jangan arahkan deployment ke `public/` atau memakai static export: aplikasi memerlukan Server Actions, cookies, dan Proxy. `SCANLIB_DIST_DIR` hanya untuk build/test lokal terisolasi; tidak perlu diatur di Vercel.
+3. Tambahkan variabel berikut ke environment **Production** (dan **Preview** jika digunakan) sebelum build:
+
+   ```dotenv
+   NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_replace_me
+   NEXT_PUBLIC_SITE_URL=https://scanlib-sooty.vercel.app
+   ```
+
+   `.env.local` di komputer tidak otomatis dikirim oleh deployment berbasis Git. Mengubah `NEXT_PUBLIC_` memerlukan build/deployment baru karena nilainya dimasukkan saat build.
+4. Di Supabase Auth URL Configuration, atur Site URL ke URL produksi dan izinkan `https://scanlib-sooty.vercel.app/auth/callback` sebagai Redirect URL. Terapkan seluruh migrasi dan siapkan akun admin sesuai bagian Supabase Auth di atas. Site URL dipakai untuk tautan Auth/pemulihan kata sandi, bukan untuk mengganti routing `/` aplikasi.
+5. Setelah push ke `main`, periksa deployment baru di Vercel: commit SHA harus sesuai `git rev-parse HEAD`, build harus sukses, dan deployment harus menjadi **Production** untuk domain tersebut. Redeploy commit starter yang sama tetap menghasilkan halaman starter; pastikan sumbernya sudah berubah terlebih dahulu.
+
+### Jika domain masih menampilkan halaman default Next.js/Vercel
+
+Halaman berjudul **Create Next App** dengan tombol **Deploy Now** adalah output starter, bukan redirect Auth Scanlib. Periksa status dan header respons:
+
+```bash
+curl -I https://scanlib-sooty.vercel.app/
+curl -I https://scanlib-sooty.vercel.app/login
+git log -1 --oneline
+git status --short
+```
+
+Jika `/` mengembalikan `200` dengan halaman starter, sedangkan `/login` dan `/opac` mengembalikan `404`, domain kemungkinan masih memakai deployment starter atau sumber/root directory yang salah. Bandingkan commit deployment dengan commit yang sudah berisi implementasi. Tidak perlu menambahkan rewrite ke Vercel atau mengganti Supabase key untuk memperbaiki sumber deployment yang salah.
+
+Perilaku implementasi `app/page.tsx` yang benar adalah `/` → `/login` tanpa sesi, `/dashboard` untuk admin, `/circulation` untuk staff, dan `/opac` untuk member. `/opac` juga dapat diakses publik. Setelah deployment, buka `/` tanpa sesi dan pastikan halaman **Masuk | Scanlib** muncul, lalu verifikasi `/opac` tidak lagi `404`.
+
+## Fase 2: sirkulasi dan OPAC
+
+- `/circulation`: scan QR / Code 128 melalui kamera, scanner USB, atau input kode untuk peminjaman dan pengembalian.
+- Nama dan kontak peminjam wajib. Kontak adalah identitas batas peminjaman: pakai nomor telepon atau email yang sama untuk orang yang sama. Spasi/tanda baca nomor dan kapitalisasi email dinormalisasi; `0812…` dan `62812…` tetap kontak berbeda, jadi gunakan format konsisten.
+- Durasi pinjam dan maksimal buku aktif diambil dari `/settings` saat transaksi dibuat. Mengubah durasi tidak mengubah jatuh tempo pinjaman lama; pinjaman terlambat tetap dihitung dalam batas aktif.
+- Checkout mengunci kontak dan eksemplar dalam satu transaksi; satu eksemplar hanya boleh memiliki satu pinjaman aktif. Eksemplar hilang atau rusak berat tidak dapat dipinjam.
+- Pengembalian memerlukan konfirmasi penerimaan buku. Transaksi dan ketersediaan berubah atomik; pengembalian berulang tidak menutup pinjaman baru.
+- `loan_records` menghitung penanda terlambat saat dibaca berdasarkan `due_date` dan waktu database, tanpa cron. Muat ulang halaman untuk memperbarui penanda.
+- `/opac`: katalog publik read-only tanpa login, pencarian judul/penulis/ISBN, filter tersedia, jumlah eksemplar dan kode rak tersedia. Halaman publik tidak menampilkan kontak peminjam, riwayat, atau data petugas.
+
+### Menerapkan migrasi Fase 2
+
+Terapkan `supabase/migrations/202611250002_circulation_and_opac.sql` sebelum menjalankan versi aplikasi ini:
+
+```bash
+npx supabase@latest db push
+```
+
+Jika inventaris Fase 1 memiliki eksemplar yang ditandai `dipinjam` secara manual, migrasi berhenti agar riwayat peminjam tidak dibuat-buat. Rekonsiliasi dan catat data peminjam terlebih dahulu; gunakan aplikasi lama untuk mengubah status, lalu buat transaksi sirkulasi setelah migrasi. Status `dipinjam` selanjutnya hanya dikelola melalui transaksi, bukan dropdown inventaris atau update langsung.
+
+### Pengujian Fase 2
+
+`npm run test` menjalankan pengujian unit, UI, serta seluruh migrasi pada PostgreSQL WASM (PGlite), termasuk RLS/izin anonim, batas peminjam, duplikasi checkout, pengembalian berulang, keterlambatan, matriks tiga peran, pencegahan eskalasi akses, dan revokasi akun. Tidak membutuhkan Docker atau database produksi. Playwright menguji peran admin/staff/member/anonim, redirect, dan API pada desktop/mobile menggunakan mode demo dan direktori `.next-e2e` terpisah agar server development utama tidak perlu dihentikan.
+
+Sebelum produksi, uji peminjaman serentak dari dua sesi pada Supabase staging dan pindai label dengan kamera/scanner fisik. Database staging harus diverifikasi dengan role `anon`, anggota, petugas aktif/nonaktif, dan admin; uji juga perubahan peran dan penonaktifan dari sesi admin kedua.
