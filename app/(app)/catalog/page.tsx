@@ -3,6 +3,7 @@ import Link from "next/link";
 import { BookOpen, ScanLine } from "lucide-react";
 import { requirePermission } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
+import { Button } from "@/components/ui/button";
 import { CatalogFilters } from "@/features/catalog/catalog-filters";
 import {
   getCategories,
@@ -73,10 +74,7 @@ export default async function CatalogPage({
           <p>Cari judul dan periksa status setiap eksemplar fisik.</p>
         </div>
         {canManageInventory && (
-          <Link className={`button${result.items.length === 0 ? "" : " button--primary"}`} href="/scan">
-            <ScanLine aria-hidden="true" size={18} />
-            Tambah buku
-          </Link>
+          <Button asChild><Link href="/scan"><ScanLine aria-hidden="true" />Tambah buku</Link></Button>
         )}
       </header>
 

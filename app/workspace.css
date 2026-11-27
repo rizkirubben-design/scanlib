@@ -1,0 +1,124 @@
+/* Semantic colors for the locally owned shadcn/ui components. */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: #fff;
+  --color-secondary: #eef2f6;
+  --color-secondary-foreground: #253549;
+  --color-muted-foreground: #586779;
+  --color-border: #dce2e8;
+  --color-input: #c4cdd6;
+  --color-ring: #147566;
+}
+:root { --background: #fff; --foreground: #1c2837; --card: #fff; --primary: #146d60; }
+.inventory-shell {
+  --color-paper: #fff;
+  --color-paper-2: #f5f7f9;
+  --color-paper-3: #ebeff3;
+  --color-ink: var(--foreground);
+  --color-ink-2: #344457;
+  --color-muted: #586779;
+  --color-rule: #dce2e8;
+  --color-accent: var(--primary);
+  --color-accent-deep: #10594f;
+  --color-accent-soft: #ddf2ea;
+  --radius-input: 6px;
+  --radius-card: 12px;
+  --gutter: clamp(16px, 3vw, 44px);
+  min-height: 100dvh;
+  background: #f7f8fa;
+  color: var(--foreground);
+}
+.workspace-sidebar { z-index: var(--z-sticky-nav); background: #fff; border-color: var(--color-rule); }
+.workspace-brand, .workspace-account { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.workspace-brand { padding: 20px 16px; border-bottom: 1px solid var(--color-rule); text-decoration: none; }
+.brand-icon, .guide-icon, .account-initial { display: inline-grid; flex: none; place-items: center; }
+.brand-icon { width: 40px; height: 40px; border-radius: 10px; background: #164e46; color: #fff; }
+.workspace-brand strong { display: block; font-size: 1.2rem; letter-spacing: -.04em; line-height: 1.15; }
+.workspace-brand small, .account-info small { display: block; font-size: .75rem; color: var(--color-muted); }
+.workspace-navigation { min-height: 0; }
+.workspace-links { display: grid; gap: 22px; padding: 24px 12px; }
+.workspace-group > p, .step-caption { color: var(--color-muted); font-size: .69rem; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; }
+.workspace-group > p { margin: 0 10px 6px; }
+.workspace-group ul { display: grid; gap: 3px; list-style: none; margin: 0; padding: 0; }
+.workspace-group a { display: flex; align-items: center; gap: 10px; min-height: 39px; padding: 6px 10px; border-radius: 6px; color: #39495b; font-size: .9rem; text-decoration: none; }
+.workspace-group a:hover { background: #f2f5f7; }
+.workspace-group a[aria-current="page"] { background: #e2f2ec; color: #125b50; font-weight: 600; }
+.workspace-account { margin-top: auto; padding: 14px 12px; border-top: 1px solid var(--color-rule); }
+.account-initial { width: 34px; height: 34px; border-radius: 50%; background: #edf0f3; font-weight: 600; }
+.account-info { flex: 1; min-width: 0; font-size: .85rem; }
+.account-info strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.workspace-body { min-width: 0; }
+.workspace-path { display: flex; align-items: center; gap: 12px; min-height: 54px; padding-inline: var(--gutter); border-bottom: 1px solid var(--color-rule); background: #fff; color: var(--color-muted); font-size: .8rem; }
+.workspace-path strong { color: var(--color-ink); font-weight: 500; }
+.inventory-shell .page-shell { padding-block-start: 28px; }
+.inventory-shell .page-heading { margin-bottom: 24px; }
+.inventory-shell .page-heading p { font-size: .94rem; }
+.inventory-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 12px; margin-bottom: 22px; }
+.inventory-kpis [data-slot="card-header"] { color: var(--color-muted); font-size: .8rem; }
+.inventory-kpis svg { flex-shrink: 0; color: var(--primary); }
+.inventory-kpis .figure { font-size: 1.85rem; line-height: 1; }
+.dashboard-panels { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 18px; align-items: start; }
+.panel-description, .manual-option p { color: var(--color-muted); font-size: .875rem; }
+.task-link { display: flex; gap: 12px; align-items: center; padding: 13px 4px; border-top: 1px solid var(--color-rule); text-decoration: none; }
+.task-link:hover { background: var(--color-paper-2); }
+.task-link > svg:first-child, .guide-icon { color: var(--primary); }
+.task-link > svg:last-child { width: 16px; margin-left: auto; color: var(--color-muted); }
+.task-link span { display: grid; gap: 2px; font-size: .92rem; }
+.task-link small { font-size: .8rem; color: var(--color-muted); }
+.guide-icon { width: 40px; height: 40px; border-radius: 10px; margin-bottom: 6px; background: #ddf2ea; }
+.inventory-shell .intake-guide { border-top: 3px solid var(--primary); }
+.inventory-shell .button { box-shadow: none; }
+.inventory-shell .table-wrap, .inventory-shell .catalog-filters, .intake-panel, .inventory-shell .scan-result { border: 1px solid var(--color-rule); border-radius: var(--radius-card); background: #fff; }
+.inventory-shell .data-table th { background: var(--color-paper-2); }
+.inventory-shell .catalog-filters { grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 14px; margin: 0 0 24px; }
+.inventory-shell .catalog-search { grid-column: 1 / -1; }
+.inventory-shell .catalog-filters__actions { padding: 0; }
+.inventory-shell .scan-workbench { gap: 18px; }
+.intake-panel { min-width: 0; margin-inline: 0; gap: 18px; }
+.intake-panel .scanner-stage__header { align-items: flex-start; flex-wrap: wrap; }
+.step-caption { display: block; margin-bottom: 6px; }
+.intake-panel .mode-switcher { background: #eef2f6; }
+.intake-panel .mode-switcher label { min-height: 34px; }
+.intake-panel .usb-input { min-height: 170px; padding: 16px; border: 1px dashed #becdc8; background: #f4f9f7; }
+.intake-panel .usb-input > svg { color: var(--primary); }
+.intake-panel .camera-stage { overflow: hidden; min-height: 220px; }
+.intake-panel .scanner-message { max-width: none; color: var(--color-muted); }
+.manual-option { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--color-rule); padding-top: 16px; }
+.manual-option > svg { color: var(--primary); }
+.manual-option > div { flex: 1 1 12rem; }
+.inventory-shell .scan-result { padding: 20px; gap: 16px; }
+.inventory-shell .scan-placeholder { justify-items: center; min-height: 250px; padding: 20px; text-align: center; }
+.inventory-shell .scan-result__actions { flex-wrap: wrap; }
+.inventory-shell .book-confirmation { padding: 0; border: 0; }
+@media (min-width: 60.001rem) {
+  .inventory-shell { display: grid; grid-template-columns: 216px minmax(0, 1fr); }
+  .workspace-sidebar { position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; border-right: 1px solid var(--color-rule); }
+  .workspace-navigation { overflow-y: auto; }
+  .workspace-menu { display: none; }
+}
+@media (max-width: 60rem) {
+  .workspace-sidebar { position: sticky; top: 0; display: flex; align-items: center; padding: 6px var(--gutter); border-bottom: 1px solid var(--color-rule); }
+  .workspace-brand { flex: 1; padding: 0; border: 0; }
+  .workspace-links { position: absolute; top: 100%; inset-inline: 0; max-height: calc(100dvh - 60px); overflow: auto; gap: 10px; border-bottom: 1px solid var(--color-rule); background: #fff; box-shadow: 0 10px 22px #1c283714; }
+  .workspace-links:not([data-open="true"]) { display: none; }
+  .workspace-group a { min-height: 44px; }
+  .workspace-account { padding: 0; border: 0; margin: 0 0 0 6px; }
+  .workspace-account .account-initial, .workspace-account .account-info { display: none; }
+  .workspace-path { min-height: 40px; }
+}
+@media (min-width: 60.001rem) and (max-width: 78rem) {
+  .inventory-shell .scan-workbench { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inventory-shell .form-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 40rem) {
+  .dashboard-panels, .inventory-shell .catalog-filters { grid-template-columns: minmax(0, 1fr); }
+  .inventory-shell .page-shell { padding-block-start: 20px; }
+  .intake-panel, .inventory-shell .scan-result { padding: 16px; }
+  .inventory-shell .scan-result__heading { gap: 8px; }
+  .inventory-shell .scan-placeholder { min-height: 160px; }
+  .inventory-shell .data-table td { padding-inline: 12px; }
+}

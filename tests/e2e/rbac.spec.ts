@@ -10,7 +10,7 @@ test("admin sees inventory, labels and role management", async ({ page, context 
   await expect(page.getByRole("heading", { name: "Akun dan peran" })).toBeVisible();
   await expect(page.getByRole("definition").filter({ hasText: "Melayani peminjaman" })).toBeVisible();
   await page.goto("/scan");
-  await expect(page.getByRole("textbox", { name: "ISBN atau copy_code" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "ISBN atau kode eksemplar" })).toBeVisible();
   await page.goto("/labels");
   await expect(page.getByRole("heading", { name: "Antrean label", exact: true })).toBeVisible();
 });

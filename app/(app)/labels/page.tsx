@@ -50,7 +50,7 @@ export default async function LabelsPage({
       ) : (
         <LabelQueue
           items={items}
-          initialFormat={settings.defaultLabelFormat}
+          initialFormat={params.format === "qr" ? "qr" : settings.defaultLabelFormat}
           initialLayout={settings.defaultLabelLayout}
           preselectedCopyId={preselectedCopyId}
         />

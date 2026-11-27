@@ -19,20 +19,15 @@ export function CopyCodeScanner({
   const [message, setMessage] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const controlsRef = useRef<{ stop: () => void } | null>(null);
-  const generationRef = useRef(0);
+  const cameraSession = useRef<AbortController | null>(null);
   const onScanRef = useRef(onScan);
   const busyRef = useRef(busy);
 
   useEffect(() => { onScanRef.current = onScan; busyRef.current = busy; }, [onScan, busy]);
 
   const releaseCamera = useCallback(() => {
-    generationRef.current += 1;
-    controlsRef.current?.stop();
-    controlsRef.current = null;
-    const stream = videoRef.current?.srcObject;
-    if (typeof MediaStream !== "undefined" && stream instanceof MediaStream) stream.getTracks().forEach((track) => track.stop());
-    if (videoRef.current) videoRef.current.srcObject = null;
+    cameraSession.current?.abort();
+    cameraSession.current = null;
   }, []);
 
   useEffect(() => {
@@ -52,50 +47,30 @@ export function CopyCodeScanner({
 
   async function startCamera() {
     releaseCamera();
-    const generation = generationRef.current;
+    const session = new AbortController();
+    cameraSession.current = session;
     setStarting(true);
     setMessage("Meminta izin kamera…");
-    let decoded = false;
     try {
-      const [{ BrowserMultiFormatReader }, zxing] = await Promise.all([
-        import("@zxing/browser"), import("@zxing/library"),
-      ]);
-      if (generation !== generationRef.current || !videoRef.current) return;
-      const hints = new Map();
-      hints.set(zxing.DecodeHintType.POSSIBLE_FORMATS, [zxing.BarcodeFormat.QR_CODE, zxing.BarcodeFormat.CODE_128]);
-      hints.set(zxing.DecodeHintType.TRY_HARDER, true);
-      const reader = new BrowserMultiFormatReader(hints);
-      const controls = await reader.decodeFromConstraints(
-        { audio: false, video: { facingMode: { ideal: "environment" } } },
-        videoRef.current,
-        (result, _error, controls) => {
-          if (!result || decoded || busyRef.current || generation !== generationRef.current) return;
-          decoded = true;
-          controls.stop();
-          setRunning(false);
+      const { scanCamera } = await import("@/features/scanner/camera-reader");
+      if (session.signal.aborted || !videoRef.current) return;
+      const value = await scanCamera({
+        video: videoRef.current, signal: session.signal, acceptIsbn: false,
+        onReady: () => {
           setStarting(false);
-          const value = result.getText().trim();
-          setCode(value);
-          setMessage("Label terbaca. Memeriksa eksemplar…");
-          void onScanRef.current(value);
+          setRunning(true);
+          setMessage("Arahkan label QR atau Code 128 ke kamera.");
         },
-      );
-      if (generation !== generationRef.current || decoded) {
-        controls.stop();
-        return;
-      }
-      controlsRef.current = controls;
-      setRunning(true);
-      setMessage("Arahkan label QR atau Code 128 ke kamera.");
+        onUnsupported: () => setMessage("Gunakan label eksemplar internal, bukan ISBN atau QR lainnya."),
+      });
+      if (!value || session.signal.aborted || busyRef.current) return;
+      setCode(value);
+      setMessage("Label terbaca. Memeriksa eksemplar…");
+      void onScanRef.current(value);
     } catch (error) {
-      if (generation !== generationRef.current) return;
-      releaseCamera();
-      setRunning(false);
-      setMessage(error instanceof DOMException && error.name === "NotAllowedError"
-        ? "Izin kamera ditolak. Izinkan kamera atau gunakan input kode di bawah."
-        : "Kamera tidak dapat dibuka. Gunakan scanner USB atau ketik kode.");
+      if (!session.signal.aborted) setMessage(error instanceof Error ? error.message : "Kamera tidak dapat dibuka. Gunakan scanner USB atau ketik kode.");
     } finally {
-      if (generation === generationRef.current) setStarting(false);
+      if (!session.signal.aborted) stopCamera();
     }
   }
 

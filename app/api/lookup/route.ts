@@ -55,12 +55,20 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  const externalBook = await lookupExternalBook(isbn.isbn13);
+  let externalBook;
+  try {
+    externalBook = await lookupExternalBook(isbn.isbn13, request.signal);
+  } catch {
+    return NextResponse.json({
+      isbn13: isbn.isbn13,
+      message: "Layanan metadata belum merespons atau sedang tidak tersedia. Coba lagi atau isi data buku secara manual.",
+    }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
   if (!externalBook) {
     return NextResponse.json(
       {
         message:
-          "Metadata tidak ditemukan dalam tiga detik. Lanjutkan dengan input manual.",
+          "ISBN terbaca, tetapi judul belum ditemukan di katalog. Isi data buku secara manual.",
         isbn13: isbn.isbn13,
       },
       { status: 404 },

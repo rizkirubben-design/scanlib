@@ -26,14 +26,18 @@ describe("label PDF", () => {
     expect(document.getPage(0).getWidth()).toBeCloseTo(595.28, 1);
   });
 
-  it("creates one thermal page per label", async () => {
+  it.each(["qr", "code128"] as const)("uses 50 × 30 mm media and one page per copy for %s", async (format) => {
     const bytes = await createLabelPdf({
       items: [item, { ...item, copyId: "30000000-0000-4000-8000-000000000002", copyCode: "UMU-26-0002" }],
-      format: "code128",
+      format,
       layout: "thermal_50x30",
       libraryName: "Perpustakaan",
     });
     const document = await PDFDocument.load(bytes);
     expect(document.getPageCount()).toBe(2);
+    for (const page of document.getPages()) {
+      expect(page.getWidth() * 25.4 / 72).toBeCloseTo(50, 2);
+      expect(page.getHeight() * 25.4 / 72).toBeCloseTo(30, 2);
+    }
   });
 });

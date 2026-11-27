@@ -1,13 +1,9 @@
-/* Hallmark · shape: app screen · genre: modern-minimal · theme: Dose (deal 3/3, seed scan-first-indonesian-library-inventory-ab91·6ad27b38·2026-11-25·r0)
- * nav: compact top bar · signature: scanner workbench · states: loading, empty, error, full · dose: white
- * axes: light/grotesk-sans/chromatic-green · posture: committed · contrast: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P4 H4 E4 S5 R5 V4 · weakest: E, limited the plastic material to scanner and state wells */
-/* Hallmark · answered F7 · app panels share one radius at one containment level */
-/* Hallmark · finish-review: in-thread · ship · gap: none */
+/* Shared controls for public and staff screens. */
 @import "tailwindcss";
 @import "./tokens.css";
 @import "./base.css" layer(base);
 @import "./screens.css";
+@import "./workspace.css";
 
 @layer base {
   html {

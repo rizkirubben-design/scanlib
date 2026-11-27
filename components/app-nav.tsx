@@ -2,72 +2,57 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { ArrowLeftRight, BookOpen, LayoutDashboard, Menu, QrCode, ScanLine, Settings, X } from "lucide-react";
 import type { UserRole } from "@/lib/domain";
 import { getRoutePermission, hasPermission } from "@/lib/permissions";
-import {
-  ArrowLeftRight,
-  BookOpen,
-  LayoutDashboard,
-  Menu,
-  QrCode,
-  ScanLine,
-  Settings,
-  X,
-} from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 const navigation = [
-  { href: "/dashboard", label: "Ringkasan", icon: LayoutDashboard },
-  { href: "/scan", label: "Pindai", icon: ScanLine },
-  { href: "/catalog", label: "Katalog", icon: BookOpen },
-  { href: "/circulation", label: "Sirkulasi", icon: ArrowLeftRight },
-  { href: "/labels", label: "Label", icon: QrCode },
-  { href: "/settings", label: "Pengaturan", icon: Settings },
+  { href: "/dashboard", label: "Ringkasan", icon: LayoutDashboard, group: "Ruang kerja" },
+  { href: "/catalog", label: "Katalog", icon: BookOpen, group: "Inventaris" },
+  { href: "/scan", label: "Pindai buku", icon: ScanLine, group: "Inventaris" },
+  { href: "/labels", label: "Antrean label", icon: QrCode, group: "Inventaris" },
+  { href: "/circulation", label: "Sirkulasi", icon: ArrowLeftRight, group: "Layanan" },
+  { href: "/settings", label: "Pengaturan", icon: Settings, group: "Administrasi" },
 ] as const;
+
+export function WorkspacePath() {
+  const pathname = usePathname();
+  const item = navigation.find(({ href }) => pathname === href || pathname.startsWith(`${href}/`));
+  return <div className="workspace-path"><span>{item?.group ?? "Akun"}</span><span aria-hidden="true">/</span><strong>{item?.label ?? "Kata sandi"}</strong></div>;
+}
 
 export function AppNav({ role }: { role: UserRole }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
-  const visibleNavigation = role === "member"
-    ? [{ href: "/opac", label: "Katalog publik", icon: BookOpen }]
-    : navigation.filter((item) => {
-        const permission = getRoutePermission(item.href);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const items = role === "member"
+    ? [{ href: "/opac", label: "Katalog publik", icon: BookOpen, group: "Layanan" }]
+    : navigation.filter(({ href }) => {
+        const permission = getRoutePermission(href);
         return permission && hasPermission(role, permission);
       });
-
   return (
-    <div className="nav-shell">
-      <button
-        className="button button--quiet icon-button mobile-menu-button"
-        type="button"
-        aria-label={open ? "Tutup menu" : "Buka menu"}
-        aria-expanded={open}
-        aria-controls="main-navigation"
-        onClick={() => setOpen((current) => !current)}
-      >
-        {open ? <X aria-hidden="true" size={20} /> : <Menu aria-hidden="true" size={20} />}
-      </button>
-      <nav aria-label="Navigasi utama">
-        <ul id="main-navigation" className="nav-list" data-open={open}>
-          {visibleNavigation.map((item) => {
-            const active =
-              pathname === item.href || pathname.startsWith(`${item.href}/`);
-            const Icon = item.icon;
-            return (
-              <li key={item.href}>
-                <Link
-                  className="nav-link"
-                  href={item.href}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => setOpen(false)}
-                >
-                  <Icon aria-hidden="true" size={17} />
-                  {item.label}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+    <div className="workspace-navigation" onKeyDown={(event) => {
+      if (event.key === "Escape" && open) { setOpen(false); toggle.current?.focus(); }
+    }}>
+      <Button ref={toggle} className="workspace-menu" variant="outline" size="icon" type="button"
+        aria-label={open ? "Tutup menu" : "Buka menu"} aria-expanded={open} aria-controls="main-navigation"
+        onClick={() => setOpen(!open)}>
+        {open ? <X /> : <Menu />}
+      </Button>
+      <nav id="main-navigation" className="workspace-links" aria-label="Navigasi utama" data-open={open}>
+        {[...new Set(items.map((item) => item.group))].map((group) => (
+          <div key={group} className="workspace-group">
+            <p>{group}</p>
+            <ul>{items.filter((item) => item.group === group).map(({ href, label, icon: Icon }) => (
+              <li key={href}><Link href={href} aria-current={pathname === href || pathname.startsWith(`${href}/`) ? "page" : undefined} onClick={() => setOpen(false)}>
+                <Icon aria-hidden="true" size={17} />{label}
+              </Link></li>
+            ))}</ul>
+          </div>
+        ))}
       </nav>
     </div>
   );

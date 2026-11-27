@@ -2,9 +2,12 @@ import "server-only";
 
 import { getGoogleBooksApiKey } from "@/lib/env";
 import type { BookLookup } from "@/lib/domain";
+import { normalizeIsbn } from "@/lib/isbn";
 
-const LOOKUP_BUDGET_MS = 2700;
-const OPEN_LIBRARY_BUDGET_MS = 1500;
+// The form becomes editable after three seconds; don't discard a slow valid hit.
+const EXTERNAL_DEADLINE_MS = 12_000;
+const GOOGLE_FALLBACK_DELAY_MS = 2_500;
+const NOT_LISTED = Symbol("ISBN not listed");
 
 type OpenLibraryResponse = Record<
   string,
@@ -24,6 +27,7 @@ type GoogleBooksResponse = {
       authors?: string[];
       publisher?: string;
       publishedDate?: string;
+      industryIdentifiers?: Array<{ identifier?: string }>;
       imageLinks?: { thumbnail?: string; smallThumbnail?: string };
     };
   }>;
@@ -48,31 +52,12 @@ function secureCoverUrl(value: string | undefined) {
   }
 }
 
-async function fetchJson<T>(url: string, timeoutMs: number): Promise<T | null> {
-  if (timeoutMs <= 0) {
-    return null;
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const response = await fetch(url, {
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-      signal: controller.signal,
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    return (await response.json()) as T;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
+async function fetchJson<T>(url: URL, signal: AbortSignal): Promise<T> {
+  const response = await fetch(url.toString(), {
+    headers: { Accept: "application/json" }, cache: "no-store", signal,
+  });
+  if (!response.ok) throw new Error("Metadata provider unavailable");
+  return (await response.json()) as T;
 }
 
 export function mapOpenLibraryBook(
@@ -106,7 +91,9 @@ export function mapGoogleBook(
   isbn13: string,
   data: GoogleBooksResponse,
 ): BookLookup | null {
-  const info = data.items?.[0]?.volumeInfo;
+  const info = data.items?.map((item) => item.volumeInfo).find((volume) =>
+    volume?.industryIdentifiers?.some(({ identifier }) => identifier && normalizeIsbn(identifier)?.isbn13 === isbn13),
+  );
   if (!info?.title?.trim()) {
     return null;
   }
@@ -127,43 +114,53 @@ export function mapGoogleBook(
   };
 }
 
-export async function lookupExternalBook(isbn13: string) {
-  const startedAt = Date.now();
+export async function lookupExternalBook(isbn13: string, requestSignal?: AbortSignal) {
+  const controller = new AbortController();
+  const signal = requestSignal ? AbortSignal.any([requestSignal, controller.signal]) : controller.signal;
   const openLibraryUrl = new URL("https://openlibrary.org/api/books");
   openLibraryUrl.searchParams.set("bibkeys", `ISBN:${isbn13}`);
   openLibraryUrl.searchParams.set("format", "json");
   openLibraryUrl.searchParams.set("jscmd", "data");
 
-  const openLibraryData = await fetchJson<OpenLibraryResponse>(
-    openLibraryUrl.toString(),
-    OPEN_LIBRARY_BUDGET_MS,
-  );
-  const openLibraryBook = openLibraryData
-    ? mapOpenLibraryBook(isbn13, openLibraryData)
-    : null;
-
-  if (openLibraryBook) {
-    return openLibraryBook;
-  }
-
-  const elapsed = Date.now() - startedAt;
-  const remaining = LOOKUP_BUDGET_MS - elapsed;
-  if (remaining <= 0) {
-    return null;
-  }
-
   const googleUrl = new URL("https://www.googleapis.com/books/v1/volumes");
   googleUrl.searchParams.set("q", `isbn:${isbn13}`);
   googleUrl.searchParams.set("maxResults", "1");
-  googleUrl.searchParams.set("projection", "lite");
+  googleUrl.searchParams.set("fields", "items(volumeInfo(title,authors,publisher,publishedDate,imageLinks,industryIdentifiers))");
   const apiKey = getGoogleBooksApiKey();
   if (apiKey) {
     googleUrl.searchParams.set("key", apiKey);
   }
 
-  const googleData = await fetchJson<GoogleBooksResponse>(
-    googleUrl.toString(),
-    remaining,
-  );
-  return googleData ? mapGoogleBook(isbn13, googleData) : null;
+  let delay: ReturnType<typeof setTimeout> | undefined;
+  const deadline = setTimeout(() => controller.abort(), EXTERNAL_DEADLINE_MS);
+  async function primary() {
+    const data = await fetchJson<OpenLibraryResponse>(openLibraryUrl, signal);
+    const book = mapOpenLibraryBook(isbn13, data);
+    if (!book) throw NOT_LISTED;
+    return book;
+  }
+  async function secondary() {
+    signal.throwIfAborted();
+    const data = await fetchJson<GoogleBooksResponse>(googleUrl, signal);
+    const book = mapGoogleBook(isbn13, data);
+    if (!book) throw NOT_LISTED;
+    return book;
+  }
+  try {
+    const preferred = primary();
+    const earlyBook = await Promise.race([
+      preferred.catch(() => null),
+      new Promise<null>((resolve) => { delay = setTimeout(() => resolve(null), GOOGLE_FALLBACK_DELAY_MS); }),
+    ]);
+    if (earlyBook) return earlyBook;
+    // Keep a slow primary eligible even if the fallback misses or is rate limited.
+    return await Promise.any([preferred, secondary()]);
+  } catch (error) {
+    if (error instanceof AggregateError && error.errors.every((reason) => reason === NOT_LISTED)) return null;
+    throw error;
+  } finally {
+    controller.abort();
+    clearTimeout(delay);
+    clearTimeout(deadline);
+  }
 }

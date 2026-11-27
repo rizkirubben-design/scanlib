@@ -3,6 +3,8 @@
 import { Search, SlidersHorizontal, X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import type { Category, RackLocation } from "@/lib/domain";
 
 type FilterValues = {
@@ -57,14 +59,15 @@ export function CatalogFilters({
         <label htmlFor="catalog-query">Cari katalog</label>
         <div className="catalog-search__input">
           <Search aria-hidden="true" size={18} />
-          <input
+          <Input
             id="catalog-query"
+            className="pl-10"
             name="q"
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             autoComplete="off"
-            placeholder="Judul, penulis, ISBN, atau copy_code"
+            placeholder="Judul, penulis, ISBN, atau kode eksemplar"
           />
         </div>
         <p className="field__help">Pencarian diperbarui saat Anda berhenti mengetik.</p>
@@ -132,10 +135,9 @@ export function CatalogFilters({
         </div>
       </div>
       <div className="catalog-filters__actions">
-        <button className="button" type="submit">
-          <SlidersHorizontal aria-hidden="true" size={17} />
-          Terapkan
-        </button>
+        <Button variant="outline" type="submit">
+          <SlidersHorizontal aria-hidden="true" />Terapkan
+        </Button>
         {hasFilters && (
           <button
             className="button button--quiet"

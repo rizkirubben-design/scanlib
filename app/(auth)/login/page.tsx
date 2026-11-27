@@ -58,9 +58,9 @@ export default async function LoginPage({
       </section>
       <aside className="login-context" aria-label="Ringkasan alur kerja">
         <h2>Pindai sekali. Simpan setiap eksemplar dengan identitasnya sendiri.</h2>
-        <div className="login-context__label code">ISBN menjadi copy_code</div>
+        <div className="login-context__label code">Satu QR per eksemplar</div>
         <div className="login-context__steps">
-          <span>1. Pindai ISBN</span>
+          <span>1. Pindai ISBN atau isi judul secara manual</span>
           <span>2. Periksa metadata</span>
           <span>3. Cetak label</span>
         </div>

@@ -5,9 +5,9 @@ Sistem inventaris dan sirkulasi perpustakaan berbasis pemindaian untuk mencatat 
 ## Fitur MVP
 
 - Kamera browser untuk QR, EAN-13, dan Code 128
-- Input scanner USB dengan fokus otomatis dan eksekusi saat `Enter`
+- Scanner USB: ISBN lengkap dicari otomatis, dengan atau tanpa akhiran `Enter`
 - Normalisasi ISBN-10 ke ISBN-13
-- Pencarian lokal, Open Library, lalu Google Books dengan batas total tiga detik
+- Pencarian lokal, Open Library, dan cadangan Google Books; formulir manual tersedia setelah tiga detik tanpa menghentikan pencarian ISBN
 - Input manual dan peringatan judul serupa
 - Pemisahan judul (`books`) dan eksemplar (`book_copies`)
 - `copy_code` atomik dengan format `KATEGORI-YY-NNNN`
@@ -19,11 +19,17 @@ Sistem inventaris dan sirkulasi perpustakaan berbasis pemindaian untuk mencatat 
 ## Stack
 
 - Next.js 16 App Router dan React 19
-- Tailwind CSS 4
+- Tailwind CSS 4 dan komponen shadcn/ui lokal (`components/ui/`)
 - Supabase PostgreSQL dan Auth
 - ZXing untuk pembacaan barcode
 - bwip-js dan pdf-lib untuk label
 - Vitest dan Playwright
+
+## Alur penerimaan buku
+
+1. Di **Pindai buku**, gunakan scanner USB atau pilih **Kamera → Mulai kamera**. Kode dibaca di perangkat; gambar kamera tidak dikirim ke penyedia metadata. ISBN dicocokkan dengan katalog lokal, lalu [Open Library](https://openlibrary.org/dev/docs/api/books) (tanpa API key), kemudian Google Books jika belum ditemukan.
+2. ISBN juga dapat dimasukkan di formulir **Input manual**. Jika respons lambat, setelah tiga detik Anda dapat mengisi formulir sambil menunggu. Pencarian eksternal berhenti paling lambat setelah 12 detik. Hasil eksternal hanya melengkapi kolom kosong; bila ISBN sudah terdaftar, metadata katalog lokal digunakan untuk menambah eksemplar. Jika metadata tidak tersedia, ISBN tetap tersimpan di formulir. Untuk buku tanpa ISBN, biarkan kolom ISBN kosong.
+3. Setelah disimpan, setiap eksemplar memperoleh `copy_code` dan QR unik. Pilih **Buka antrean label QR** untuk mengunduh PDF. QR berisi kode eksemplar, bukan ISBN buatan; pindai kembali untuk inventaris atau sirkulasi.
 
 ## Menjalankan secara lokal
 
@@ -129,6 +135,8 @@ npm run test
 npm run build
 npm run test:e2e
 ```
+
+[**Paket uji kamera, scanner USB, dan printer**](docs/uji-perangkat/README.md) berisi PDF siap cetak (A4 dan thermal 50 × 30 mm), kode pembanding, serta langkah menerima dan memindai dua eksemplar di staging.
 
 Sebelum produksi, lakukan pengujian fisik berikut:
 

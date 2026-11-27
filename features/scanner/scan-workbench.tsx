@@ -8,7 +8,7 @@ import {
   Check,
   CircleAlert,
   Keyboard,
-  Plus,
+  QrCode,
   RotateCcw,
   ScanLine,
   Search,
@@ -21,6 +21,9 @@ import {
   useState,
 } from "react";
 import { createInventoryAction } from "@/app/actions/inventory";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { looksLikeCopyCode, normalizeIsbn } from "@/lib/isbn";
 import type {
   BookCondition,
   BookLookup,
@@ -92,7 +95,7 @@ function draftFromLookup(
     publishYear: book.publishYear?.toString() ?? "",
     coverUrl: book.coverUrl ?? "",
     categoryId: book.categoryId ?? categories[0]?.id ?? "",
-    isManualEntry: book.source === "local" ? false : false,
+    isManualEntry: false,
     metadataSource:
       book.source === "local" ? "manual" : book.source,
   };
@@ -107,15 +110,17 @@ function sourceLabel(source: BookLookup["source"]) {
 export function ScanWorkbench({
   categories,
   racks,
+  initialManual = false,
 }: {
   categories: Category[];
   racks: RackLocation[];
+  initialManual?: boolean;
 }) {
   const [mode, setMode] = useState<ScannerMode>("usb");
-  const [phase, setPhase] = useState<Phase>("idle");
+  const [phase, setPhase] = useState<Phase>(initialManual ? "manual" : "idle");
   const [code, setCode] = useState("");
   const [message, setMessage] = useState(
-    "Scanner USB siap. Pindai ISBN lalu tekan Enter.",
+    initialManual ? "Isi data buku untuk membuat label QR." : "Scanner USB siap menerima kode.",
   );
   const [book, setBook] = useState<BookLookup | null>(null);
   const [copy, setCopy] = useState<CopyLookup | null>(null);
@@ -128,30 +133,36 @@ export function ScanWorkbench({
     Array<{ id: string; code: string }>
   >([]);
   const [savedBookId, setSavedBookId] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState("");
   const [cameraRunning, setCameraRunning] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
   const [cameraMessage, setCameraMessage] = useState(
     "Kamera baru aktif setelah izin diberikan.",
   );
   const inputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const scannerControls = useRef<{ stop: () => void } | null>(null);
-  const lastDecoded = useRef("");
+  const cameraSession = useRef<AbortController | null>(null);
+  const pendingLookup = useRef<AbortController | null>(null);
+  const autoTimer = useRef<number | undefined>(undefined);
+
+  const cancelLookup = useCallback(() => {
+    window.clearTimeout(autoTimer.current);
+    pendingLookup.current?.abort();
+    pendingLookup.current = null;
+  }, []);
 
   const stopCamera = useCallback(() => {
-    scannerControls.current?.stop();
-    scannerControls.current = null;
-    const stream = videoRef.current?.srcObject;
-    if (stream instanceof MediaStream) {
-      stream.getTracks().forEach((track) => track.stop());
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
+    cameraSession.current?.abort();
+    cameraSession.current = null;
+    setCameraStarting(false);
+    setCameraMessage("Pilih Mulai kamera untuk memindai ISBN atau QR.");
     setCameraRunning(false);
   }, []);
 
   const reset = useCallback(() => {
+    cancelLookup();
     stopCamera();
+    setSaveError("");
     setPhase("idle");
     setCode("");
     setBook(null);
@@ -162,26 +173,45 @@ export function ScanWorkbench({
     setSavedBookId(null);
     setMessage(
       mode === "usb"
-        ? "Scanner USB siap. Pindai ISBN lalu tekan Enter."
+        ? "Scanner USB siap menerima kode."
         : "Mulai kamera untuk memindai ISBN atau label internal.",
     );
     window.setTimeout(() => inputRef.current?.focus(), 0);
-  }, [categories, mode, racks, stopCamera]);
+  }, [cancelLookup, categories, mode, racks, stopCamera]);
 
   const lookup = useCallback(
-    async (rawValue: string) => {
+    async (rawValue: string, fromDraft = false) => {
       const value = rawValue.trim();
-      if (!value || phase === "looking") return;
-
+      window.clearTimeout(autoTimer.current);
+      if (!value || pendingLookup.current || saving) return;
+      const controller = new AbortController();
+      pendingLookup.current = controller;
+      setSaveError("");
       stopCamera();
-      setPhase("looking");
+      const isbn = normalizeIsbn(value)?.isbn13;
+      const prepareManual = () => {
+        if (!isbn || controller.signal.aborted) return;
+        if (!fromDraft) setDraft({ ...emptyDraft(categories, racks), isbn13: isbn });
+        setPhase("manual");
+      };
+      setCode(value);
+      if (!fromDraft) setPhase("looking");
       setMessage(`Mencari ${value}…`);
       setBook(null);
       setCopy(null);
+      setSimilarBooks([]);
+      let manualOpened = fromDraft;
+      const manualTimer = isbn && !fromDraft ? window.setTimeout(() => {
+        if (controller.signal.aborted) return;
+        prepareManual();
+        manualOpened = true;
+        setMessage("ISBN terbaca. Katalog masih dicari; Anda boleh mulai mengisi data buku.");
+      }, 3000) : undefined;
 
       try {
         const response = await fetch(`/api/lookup?code=${encodeURIComponent(value)}`, {
           headers: { Accept: "application/json" },
+          signal: controller.signal,
           cache: "no-store",
         });
         const result = (await response.json()) as
@@ -189,15 +219,11 @@ export function ScanWorkbench({
           | CopyLookup
           | { message?: string; isbn13?: string };
 
+        if (controller.signal.aborted) return;
         if (!response.ok) {
           const errorResult = result as { message?: string; isbn13?: string };
-          if (response.status === 404 && errorResult.isbn13) {
-            setDraft({
-              ...emptyDraft(categories, racks),
-              isbn13: errorResult.isbn13,
-            });
-            setSimilarBooks([]);
-            setPhase("manual");
+          if ([404, 503].includes(response.status) && isbn && errorResult.isbn13 === isbn) {
+            if (!manualOpened) prepareManual();
             setMessage(
               errorResult.message ?? "Metadata tidak ditemukan. Isi data buku secara manual.",
             );
@@ -221,80 +247,74 @@ export function ScanWorkbench({
 
         if ("kind" in result && result.kind === "book") {
           setBook(result);
-          setDraft(draftFromLookup(result, categories, racks));
+          const metadata = draftFromLookup(result, categories, racks);
+          if (manualOpened) {
+            setDraft((current) => ({
+              ...metadata,
+              rackLocationId: current.rackLocationId, condition: current.condition, quantity: current.quantity,
+              ...(result.localBookId ? {} : {
+                categoryId: current.categoryId, title: current.title || metadata.title,
+                author: current.author || metadata.author, publisher: current.publisher || metadata.publisher,
+                publishYear: current.publishYear || metadata.publishYear,
+              }),
+            }));
+          } else setDraft(metadata);
           setPhase("book");
           setMessage(
             result.source === "local"
               ? "Judul sudah ada. Tambahkan eksemplar tanpa membuat judul baru."
               : `Metadata ditemukan melalui ${sourceLabel(result.source)}. Periksa sebelum menyimpan.`,
           );
+        } else {
+          setPhase("error");
+          setMessage("Data hasil pemindaian tidak dikenali. Coba lagi atau lanjutkan secara manual.");
         }
       } catch {
-        setPhase("error");
+        if (controller.signal.aborted) return;
+        if (isbn) {
+          if (!manualOpened) prepareManual();
+        } else setPhase("error");
         setMessage(
           "Pencarian terputus. Periksa koneksi atau lanjutkan dengan input manual.",
         );
+      } finally {
+        window.clearTimeout(manualTimer);
+        if (pendingLookup.current === controller) pendingLookup.current = null;
       }
     },
-    [categories, phase, racks, stopCamera],
+    [categories, racks, saving, stopCamera],
   );
 
   const startCamera = useCallback(async () => {
     stopCamera();
     setCameraMessage("Meminta izin kamera…");
-    lastDecoded.current = "";
-
+    const session = new AbortController();
+    cameraSession.current = session;
+    setCameraStarting(true);
     try {
-      const [{ BrowserMultiFormatReader }, zxing] = await Promise.all([
-        import("@zxing/browser"),
-        import("@zxing/library"),
-      ]);
-      const hints = new Map();
-      hints.set(zxing.DecodeHintType.POSSIBLE_FORMATS, [
-        zxing.BarcodeFormat.QR_CODE,
-        zxing.BarcodeFormat.EAN_13,
-        zxing.BarcodeFormat.CODE_128,
-      ]);
-      hints.set(zxing.DecodeHintType.TRY_HARDER, true);
-      const reader = new BrowserMultiFormatReader(hints);
-      if (!videoRef.current) return;
-
-      const controls = await reader.decodeFromConstraints(
-        {
-          audio: false,
-          video: {
-            facingMode: { ideal: "environment" },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
+      const { scanCamera } = await import("./camera-reader");
+      if (session.signal.aborted || !videoRef.current) return;
+      const value = await scanCamera({
+        video: videoRef.current, signal: session.signal, acceptIsbn: true,
+        onReady: () => {
+          setCameraStarting(false);
+          setCameraRunning(true);
+          setCameraMessage("Arahkan barcode ISBN atau label eksemplar ke tengah kamera hingga terlihat tajam.");
         },
-        videoRef.current,
-        (result, _error, scanControls) => {
-          if (!result) return;
-          const value = result.getText().trim();
-          if (!value || value === lastDecoded.current) return;
-          lastDecoded.current = value;
-          scanControls.stop();
-          scannerControls.current = null;
-          setCameraRunning(false);
-          setCode(value);
-          void lookup(value);
-        },
-      );
-      scannerControls.current = controls;
-      setCameraRunning(true);
-      setCameraMessage("Arahkan barcode ke tengah bidang kamera.");
+        onUnsupported: () => setCameraMessage("Kode terlihat, tetapi bukan ISBN atau label eksemplar. Arahkan kamera ke barcode buku."),
+      });
+      if (!session.signal.aborted && value) {
+        cancelLookup();
+        void lookup(value);
+      }
     } catch (error) {
-      setCameraRunning(false);
-      setCameraMessage(
-        error instanceof DOMException && error.name === "NotAllowedError"
-          ? "Izin kamera ditolak. Izinkan kamera atau gunakan scanner USB."
-          : "Kamera tidak dapat dibuka. Gunakan input USB atau masukkan kode.",
-      );
+      if (session.signal.aborted) return;
+      stopCamera();
+      setCameraMessage(error instanceof Error ? error.message : "Kamera tidak dapat dibuka. Gunakan input USB.");
     }
-  }, [lookup, stopCamera]);
+  }, [cancelLookup, lookup, stopCamera]);
 
-  useEffect(() => () => stopCamera(), [stopCamera]);
+  useEffect(() => () => { cancelLookup(); stopCamera(); }, [cancelLookup, stopCamera]);
 
   useEffect(() => {
     if (mode === "usb" && phase === "idle") {
@@ -316,7 +336,7 @@ export function ScanWorkbench({
         );
         if (!response.ok) return;
         const result = (await response.json()) as { items: SimilarBook[] };
-        setSimilarBooks(result.items);
+        if (!controller.signal.aborted) setSimilarBooks(result.items);
       } catch {
         if (!controller.signal.aborted) setSimilarBooks([]);
       }
@@ -328,17 +348,47 @@ export function ScanWorkbench({
     };
   }, [draft.title, phase]);
 
-  function openManual() {
+  function acceptUsbInput(value: string) {
+    cancelLookup();
+    setCode(value);
+    // A short settling period lets an Enter suffix submit first and avoids
+    // treating the first ten characters of a fast ISBN-13 scan as ISBN-10.
+    if (normalizeIsbn(value) || looksLikeCopyCode(value)) {
+      autoTimer.current = window.setTimeout(() => void lookup(value), 350);
+    }
+  }
+
+  function openManual(isbn13 = "") {
+    cancelLookup();
     stopCamera();
-    setDraft({ ...emptyDraft(categories, racks), isbn13: code.trim() });
+    setSaveError("");
+    setCode(isbn13);
+    setDraft({ ...emptyDraft(categories, racks), isbn13 });
     setBook(null);
     setCopy(null);
     setSimilarBooks([]);
     setPhase("manual");
-    setMessage("Isi metadata inti. ISBN boleh dikosongkan untuk buku lokal.");
+    setMessage("Isi data buku. Saat disimpan, setiap eksemplar mendapat label QR sendiri.");
+  }
+
+  function changeDraftIsbn(value: string, immediate = false) {
+    cancelLookup();
+    const isbn = normalizeIsbn(value)?.isbn13;
+    setDraft((current) => ({ ...current, isbn13: value }));
+    if (!isbn) {
+      setMessage("Isi ISBN lengkap untuk mencari metadata, atau kosongkan untuk buku tanpa ISBN.");
+      return;
+    }
+    const search = () => {
+      setDraft((current) => ({ ...current, isbn13: isbn }));
+      void lookup(isbn, true);
+    };
+    if (immediate) search();
+    else autoTimer.current = window.setTimeout(search, 350);
   }
 
   function chooseSimilar(item: SimilarBook) {
+    cancelLookup();
     setDraft((current) => ({
       ...current,
       existingBookId: item.book_id,
@@ -373,7 +423,10 @@ export function ScanWorkbench({
   async function saveBook(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
+    cancelLookup();
+    stopCamera();
     setSaving(true);
+    setSaveError("");
     setMessage("Menyimpan judul dan membuat kode eksemplar…");
 
     const result = await createInventoryAction({
@@ -390,11 +443,11 @@ export function ScanWorkbench({
       quantity: draft.quantity,
       isManualEntry: draft.isManualEntry,
       metadataSource: draft.metadataSource,
-    });
+    }).catch(() => ({ ok: false as const, message: "Koneksi terputus. Periksa katalog sebelum mencoba menyimpan kembali." }));
 
     setSaving(false);
     if (!result.ok) {
-      setPhase("error");
+      setSaveError(result.message);
       setMessage(result.message);
       return;
     }
@@ -413,13 +466,13 @@ export function ScanWorkbench({
 
   return (
     <div className="scan-workbench">
-      <section className="scanner-stage plastic-well" aria-labelledby="scanner-title">
+      <section className="scanner-stage intake-panel" aria-labelledby="scanner-title">
         <div className="scanner-stage__header">
           <div>
-            <h2 id="scanner-title">Bidang pindai</h2>
-            <p>{mode === "camera" ? cameraMessage : "Input tetap fokus sampai kode diterima."}</p>
+            <span className="step-caption">01 / Identifikasi</span>
+            <h2 id="scanner-title">Pindai kode buku</h2>
           </div>
-          <fieldset className="mode-switcher">
+          <fieldset className="mode-switcher" disabled={saving || phase === "looking"}>
             <legend className="visually-hidden">Pilih sumber pemindaian</legend>
             <label>
               <input
@@ -429,6 +482,7 @@ export function ScanWorkbench({
                 checked={mode === "usb"}
                 onChange={() => {
                   stopCamera();
+                  if (phase === "idle") setMessage("Scanner USB siap menerima kode.");
                   setMode("usb");
                 }}
               />
@@ -441,7 +495,11 @@ export function ScanWorkbench({
                 name="scanner-mode"
                 value="camera"
                 checked={mode === "camera"}
-                onChange={() => setMode("camera")}
+                onChange={() => {
+                  cancelLookup();
+                  if (phase === "idle") setMessage("Mulai kamera untuk memindai ISBN atau label internal.");
+                  setMode("camera");
+                }}
               />
               <Camera aria-hidden="true" size={17} />
               Kamera
@@ -456,18 +514,19 @@ export function ScanWorkbench({
               className="camera-stage__video"
               muted
               playsInline
-              poster="/icons/icon-512.png"
               aria-label="Pratinjau kamera pemindai"
             />
             <div className="camera-stage__frame" aria-hidden="true" />
-            <button
-              className={`button${cameraRunning ? " button--quiet" : ""} camera-stage__control`}
+            <Button
+              className="camera-stage__control"
+              variant="outline"
               type="button"
+              disabled={cameraStarting || saving || phase === "looking"}
               onClick={cameraRunning ? stopCamera : startCamera}
             >
               {cameraRunning ? <CameraOff aria-hidden="true" size={18} /> : <Camera aria-hidden="true" size={18} />}
-              {cameraRunning ? "Hentikan kamera" : "Mulai kamera"}
-            </button>
+              {cameraStarting ? "Membuka kamera…" : cameraRunning ? "Hentikan kamera" : "Mulai kamera"}
+            </Button>
           </div>
         ) : (
           <form
@@ -478,53 +537,51 @@ export function ScanWorkbench({
             }}
           >
             <ScanLine aria-hidden="true" size={32} />
-            <label htmlFor="scan-code">ISBN atau copy_code</label>
+            <label htmlFor="scan-code">ISBN atau kode eksemplar</label>
             <div className="usb-input__row">
-              <input
+              <Input
                 ref={inputRef}
                 id="scan-code"
-                className="input code"
+                className="code"
+                disabled={saving || phase === "looking"}
                 name="code"
                 value={code}
-                onChange={(event) => setCode(event.target.value)}
+                onChange={(event) => acceptUsbInput(event.target.value)}
                 autoComplete="off"
                 inputMode="text"
                 placeholder="9780306406157"
                 required
               />
-              <button
-                className="button"
+              <Button
                 type="submit"
-                disabled={phase === "looking"}
+                disabled={saving || phase === "looking"}
                 aria-busy={phase === "looking"}
               >
                 {phase === "looking" ? <span className="spinner" aria-hidden="true" /> : <Search aria-hidden="true" size={18} />}
                 {phase === "looking" ? "Mencari" : "Cari"}
-              </button>
+              </Button>
             </div>
-            <p>Scanner keyboard mengirim kode ketika karakter Enter diterima.</p>
+            <p>ISBN lengkap dicari otomatis. Anda juga dapat mengetik kode dan menekan Enter.</p>
           </form>
         )}
 
-        <div className="scanner-stage__footer">
-          <p className="scanner-message" aria-live="polite">
-            {message}
-          </p>
-          <button className="button button--quiet" type="button" onClick={openManual}>
-            <Plus aria-hidden="true" size={17} />
-            Input manual
-          </button>
+        {mode === "camera" && <p className="panel-description" aria-live="polite">{cameraMessage}</p>}
+        <p className="scanner-message" role="status">{message}</p>
+        <div className="manual-option">
+          <QrCode aria-hidden="true" size={22} />
+          <div><h3>Buku tanpa ISBN?</h3><p>Catat judul dan buat QR unik per eksemplar.</p></div>
+          <Button variant="outline" type="button" onClick={() => openManual()} disabled={saving || phase === "manual"}>Input manual</Button>
         </div>
       </section>
 
       <section className="scan-result" aria-labelledby="result-title">
         <div className="scan-result__heading">
-          <h2 id="result-title">Hasil dan konfirmasi</h2>
+          <div><span className="step-caption">02 / Penerimaan</span><h2 id="result-title">Hasil dan konfirmasi</h2></div>
           {phase !== "idle" && (
-            <button className="button button--quiet" type="button" onClick={reset}>
+            <Button variant="ghost" size="sm" type="button" disabled={saving} onClick={reset}>
               <RotateCcw aria-hidden="true" size={17} />
               Pindai ulang
-            </button>
+            </Button>
           )}
         </div>
 
@@ -544,7 +601,7 @@ export function ScanWorkbench({
             <p>
               {phase === "looking"
                 ? "Database lokal diperiksa sebelum layanan metadata luar."
-                : "Hasil buku atau eksemplar akan muncul di sini setelah dipindai."}
+                : "Pindai ISBN untuk mengambil metadata dari katalog lokal atau Open Library. Periksa judul, pilih rak, lalu simpan."}
             </p>
           </div>
         ) : phase === "copy" && copy ? (
@@ -557,9 +614,9 @@ export function ScanWorkbench({
             <h3>Proses belum selesai</h3>
             <p>{message}</p>
             <div className="scan-result__actions">
-              <button className="button button--primary" type="button" onClick={openManual}>
+              <Button type="button" onClick={() => openManual(normalizeIsbn(code)?.isbn13)}>
                 Input manual
-              </button>
+              </Button>
               <button className="button" type="button" onClick={reset}>
                 Coba kode lain
               </button>
@@ -574,11 +631,12 @@ export function ScanWorkbench({
             categories={categories}
             racks={racks}
             similarBooks={similarBooks}
+            changeDraftIsbn={changeDraftIsbn}
             clearSimilarBooks={() => setSimilarBooks([])}
             chooseSimilar={chooseSimilar}
             saveBook={saveBook}
             saving={saving}
-            errorMessage={phase === "error" ? message : null}
+            errorMessage={saveError || null}
           />
         )}
       </section>
@@ -624,7 +682,7 @@ function SavedResult({
         <span className="saved-result__check" aria-hidden="true"><Check size={22} /></span>
         <div>
           <h3>Eksemplar siap dilabeli</h3>
-          <p>Setiap kode sudah unik dan masuk ke antrean cetak.</p>
+          <p>Tempelkan satu QR pada setiap eksemplar. Pindai QR ini saat peminjaman atau pengembalian.</p>
         </div>
       </div>
       <div className="saved-copies">
@@ -642,9 +700,7 @@ function SavedResult({
         ))}
       </div>
       <div className="scan-result__actions">
-        <Link className="button button--primary" href="/labels">
-          Buka antrean label
-        </Link>
+        <Button asChild><Link href="/labels?format=qr">Buka antrean label QR</Link></Button>
         {bookId && <Link className="button" href={`/catalog/${bookId}`}>Lihat detail</Link>}
         <button className="button button--quiet" type="button" onClick={onReset}>
           Pindai berikutnya
@@ -662,6 +718,7 @@ function BookForm({
   categories,
   racks,
   similarBooks,
+  changeDraftIsbn,
   clearSimilarBooks,
   chooseSimilar,
   saveBook,
@@ -675,12 +732,17 @@ function BookForm({
   categories: Category[];
   racks: RackLocation[];
   similarBooks: SimilarBook[];
+  changeDraftIsbn: (value: string, immediate?: boolean) => void;
   clearSimilarBooks: () => void;
   chooseSimilar: (book: SimilarBook) => void;
   saveBook: (event: React.FormEvent<HTMLFormElement>) => Promise<void>;
   saving: boolean;
   errorMessage: string | null;
 }) {
+  const titleRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (phase === "manual") titleRef.current?.focus();
+  }, [phase]);
   const existing = Boolean(draft.existingBookId);
   return (
     <form className="book-confirmation" onSubmit={saveBook}>
@@ -718,6 +780,7 @@ function BookForm({
           <label htmlFor="book-title">Judul <span className="muted">(wajib)</span></label>
           <input
             id="book-title"
+            ref={titleRef}
             name="title"
             value={draft.title}
             onChange={(event) =>
@@ -753,12 +816,18 @@ function BookForm({
             className="code"
             name="isbn13"
             value={draft.isbn13}
-            onChange={(event) => setDraft((current) => ({ ...current, isbn13: event.target.value }))}
+            onChange={(event) => changeDraftIsbn(event.target.value)}
+            onKeyDown={(event) => {
+              if (phase === "manual" && event.key === "Enter") {
+                event.preventDefault();
+                changeDraftIsbn(event.currentTarget.value, true);
+              }
+            }}
             inputMode="numeric"
             pattern="97[89][0-9]{10}"
-            readOnly={existing}
+            readOnly={phase !== "manual"}
           />
-          <p className="field__help">Kosongkan untuk buku tanpa ISBN.</p>
+          <p className="field__help">{phase === "manual" ? "ISBN lengkap dicari otomatis. Kosongkan jika buku tidak memiliki ISBN." : "Pilih Pindai ulang untuk mencari ISBN lain."}</p>
         </div>
         <div className="field">
           <label htmlFor="book-author">Penulis <span className="muted">(opsional)</span></label>
@@ -853,15 +922,15 @@ function BookForm({
             onChange={(event) => setDraft((current) => ({ ...current, quantity: Number(event.target.value) }))}
             required
           />
-          <p className="field__help">Setiap kopi mendapat copy_code tersendiri.</p>
+          <p className="field__help">Setiap eksemplar mendapat label QR tersendiri.</p>
         </div>
       </div>
 
       <div className="form-actions">
-        <button className="button button--primary" type="submit" disabled={saving} aria-busy={saving}>
+        <Button type="submit" disabled={saving} aria-busy={saving}>
           {saving ? <span className="spinner" aria-hidden="true" /> : <Check aria-hidden="true" size={18} />}
           {saving ? "Menyimpan" : existing ? "Tambah eksemplar" : "Simpan buku"}
-        </button>
+        </Button>
       </div>
     </form>
   );

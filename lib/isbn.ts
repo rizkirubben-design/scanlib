@@ -3,12 +3,13 @@ export type NormalizedIsbn = {
   isbn13: string;
 };
 
-function digitsOnly(value: string) {
-  return value.toUpperCase().replace(/[^0-9X]/g, "");
+function compactIsbn(value: string) {
+  // Keep scanner formatting, but never extract an ISBN from an unrelated QR payload.
+  return value.trim().toUpperCase().replace(/^ISBN(?:-1[03])?\s*:?\s*/, "").replace(/[\s-]/g, "");
 }
 
 export function isValidIsbn10(value: string) {
-  const isbn = digitsOnly(value);
+  const isbn = compactIsbn(value);
   if (!/^\d{9}[\dX]$/.test(isbn)) {
     return false;
   }
@@ -24,7 +25,7 @@ export function isValidIsbn10(value: string) {
 }
 
 export function isValidIsbn13(value: string) {
-  const isbn = digitsOnly(value);
+  const isbn = compactIsbn(value);
   if (!/^97[89]\d{10}$/.test(isbn)) {
     return false;
   }
@@ -41,7 +42,7 @@ export function isValidIsbn13(value: string) {
 }
 
 export function isbn10To13(value: string) {
-  const isbn10 = digitsOnly(value);
+  const isbn10 = compactIsbn(value);
   if (!isValidIsbn10(isbn10)) {
     return null;
   }
@@ -59,7 +60,7 @@ export function isbn10To13(value: string) {
 }
 
 export function normalizeIsbn(value: string): NormalizedIsbn | null {
-  const normalized = digitsOnly(value);
+  const normalized = compactIsbn(value);
 
   if (normalized.length === 10 && isValidIsbn10(normalized)) {
     const isbn13 = isbn10To13(normalized);

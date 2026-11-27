@@ -26,6 +26,8 @@ describe("ISBN utilities", () => {
   it("rejects malformed values", () => {
     expect(isValidIsbn10("0306406153")).toBe(false);
     expect(normalizeIsbn("not-an-isbn")).toBeNull();
+    expect(normalizeIsbn("https://example.org/9780306406157")).toBeNull();
+    expect(normalizeIsbn("ISBN-13: 978-0-306-40615-7")?.isbn13).toBe("9780306406157");
   });
 
   it("recognizes internal copy codes", () => {

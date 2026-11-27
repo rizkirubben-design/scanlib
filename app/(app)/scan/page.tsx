@@ -7,11 +7,12 @@ export const metadata: Metadata = {
   title: "Pindai buku",
 };
 
-export default async function ScanPage() {
+export default async function ScanPage({ searchParams }: PageProps<"/scan">) {
   await requirePermission("inventory:write");
-  const [categories, racks] = await Promise.all([
+  const [categories, racks, params] = await Promise.all([
     getCategories(),
     getRackLocations(),
+    searchParams,
   ]);
 
   return (
@@ -20,11 +21,11 @@ export default async function ScanPage() {
         <div className="page-heading__copy">
           <h1>Pindai buku</h1>
           <p>
-            Cari judul dari ISBN, lalu buat identitas untuk setiap eksemplar fisik.
+            Pindai ISBN untuk mengisi data judul, atau catat buku tanpa ISBN dan cetak label QR.
           </p>
         </div>
       </header>
-      <ScanWorkbench categories={categories} racks={racks} />
+      <ScanWorkbench key={params.entry === "manual" ? "manual" : "scan"} initialManual={params.entry === "manual"} categories={categories} racks={racks} />
     </div>
   );
 }
