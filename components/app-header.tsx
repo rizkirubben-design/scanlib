@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { Library, LogOut } from "lucide-react";
+import Image from "next/image";
+import { LogOut } from "lucide-react";
 import type { AppUser } from "@/lib/domain";
 import { getRoleHome, ROLE_LABELS } from "@/lib/permissions";
 import { signOutAction } from "@/app/actions/auth";
@@ -10,7 +11,7 @@ export function AppHeader({ user }: { user: AppUser }) {
   return (
     <header className="workspace-sidebar">
       <Link className="workspace-brand" href={getRoleHome(user.role)} aria-label="Scanlib, buka halaman utama">
-        <span className="brand-icon"><Library size={22} aria-hidden="true" /></span>
+        <Image src="/library-mark.svg" alt="" width={40} height={40} loading="eager" />
         <span><strong>Scanlib</strong><small>Manajemen perpustakaan</small></span>
       </Link>
       <AppNav role={user.role} />

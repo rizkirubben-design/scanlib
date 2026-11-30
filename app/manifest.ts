@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
       "Pindai, catat, cari, dan cetak label inventaris perpustakaan.",
     start_url: "/dashboard",
     display: "standalone",
-    background_color: "#f8f6ee",
-    theme_color: "#13835f",
+    background_color: "#f2f4f8",
+    theme_color: "#101951",
     lang: "id",
     icons: [
       {

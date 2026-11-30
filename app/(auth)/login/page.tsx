@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Library } from "lucide-react";
+import Image from "next/image";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { getSafeRedirectPath } from "@/lib/permissions";
@@ -27,9 +27,7 @@ export default async function LoginPage({
     <main className="login-page">
       <section className="login-panel" aria-labelledby="login-title">
         <div className="login-panel__brand">
-          <span className="wordmark__mark" aria-hidden="true">
-            <Library size={23} />
-          </span>
+          <Image src="/library-mark.svg" alt="" width={40} height={40} />
           <span className="wordmark">Scanlib</span>
         </div>
         <div className="login-panel__copy">
@@ -57,13 +55,13 @@ export default async function LoginPage({
         </Link>
       </section>
       <aside className="login-context" aria-label="Ringkasan alur kerja">
+        <div className="login-context__label">Satu QR per eksemplar</div>
         <h2>Pindai sekali. Simpan setiap eksemplar dengan identitasnya sendiri.</h2>
-        <div className="login-context__label code">Satu QR per eksemplar</div>
-        <div className="login-context__steps">
-          <span>1. Pindai ISBN atau isi judul secara manual</span>
-          <span>2. Periksa metadata</span>
-          <span>3. Cetak label</span>
-        </div>
+        <ol className="login-context__steps">
+          <li>Pindai ISBN atau isi judul secara manual</li>
+          <li>Periksa metadata</li>
+          <li>Cetak label</li>
+        </ol>
       </aside>
     </main>
   );

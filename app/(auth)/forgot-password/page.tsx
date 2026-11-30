@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Library } from "lucide-react";
+import Image from "next/image";
 import { ResetRequestForm } from "@/app/(auth)/forgot-password/reset-request-form";
 
 export const metadata: Metadata = { title: "Pulihkan kata sandi" };
@@ -10,7 +10,7 @@ export default function ForgotPasswordPage() {
     <main className="login-page login-page--single">
       <section className="login-panel" aria-labelledby="reset-title">
         <div className="login-panel__brand">
-          <span className="wordmark__mark" aria-hidden="true"><Library size={23} /></span>
+          <Image src="/library-mark.svg" alt="" width={40} height={40} />
           <span className="wordmark">Scanlib</span>
         </div>
         <div className="login-panel__copy">
