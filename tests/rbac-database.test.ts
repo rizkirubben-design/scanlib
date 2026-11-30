@@ -58,6 +58,7 @@ beforeAll(async () => {
   await db.query("update public.profiles set role = 'admin' where id = $1", [ids.admin]);
   await migrate("202611250003_add_member_role.sql");
   await migrate("202611250004_role_based_access.sql");
+  await migrate("202611250005_add_slims_metadata_source.sql");
   // Metadata must not be able to grant roles or disable the default profile.
   await db.query("insert into auth.users(id, email, raw_user_meta_data) values ($1, 'member@example.com', '{\"role\":\"admin\",\"is_active\":false}'::jsonb), ($2, 'inactive@example.com', '{}'::jsonb), ($3, 'second@example.com', '{}'::jsonb)", [ids.member, ids.inactive, ids.secondAdmin]);
   await db.query("update public.profiles set role = 'staff', is_active = false where id = $1", [ids.inactive]);
@@ -189,5 +190,18 @@ describe("three-role database authorization", () => {
     await asUser(ids.admin, () => db.query("select public.update_user_access($1, 'member', false)", [ids.secondAdmin]));
     const count = await db.query<{ total: number }>("select count(*)::integer as total from public.profiles where role = 'admin' and is_active");
     expect(count.rows[0].total).toBe(1);
+  });
+
+  it("persists SLiMS provenance through the inventory RPC", async () => {
+    const created = await asUser(ids.admin, () => db.query<{ book_id: string }>(
+      `select * from public.create_book_with_copies(
+        null, '9780306406157', 'SLiMS test title', null, null, null, null,
+        (select id from public.categories where code = 'UMU'), $1, 'baik', 1, false, 'slims'
+      )`, [rackId],
+    ));
+    const result = await asUser(ids.admin, () => db.query(
+      "select metadata_source, is_manual_entry from public.books where id = $1", [created.rows[0].book_id],
+    ));
+    expect(result.rows).toEqual([{ metadata_source: "slims", is_manual_entry: false }]);
   });
 });

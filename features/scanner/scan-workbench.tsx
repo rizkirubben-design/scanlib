@@ -97,14 +97,16 @@ function draftFromLookup(
     categoryId: book.categoryId ?? categories[0]?.id ?? "",
     isManualEntry: false,
     metadataSource:
-      book.source === "local" ? "manual" : book.source,
+      book.source === "local" ? book.metadataSource ?? "manual" : book.source,
   };
 }
 
 function sourceLabel(source: BookLookup["source"]) {
   if (source === "local") return "Katalog lokal";
+  if (source === "slims") return "SLiMS";
   if (source === "open_library") return "Open Library";
-  return "Google Books";
+  if (source === "google_books") return "Google Books";
+  return "Input manual";
 }
 
 export function ScanWorkbench({
@@ -601,7 +603,7 @@ export function ScanWorkbench({
             <p>
               {phase === "looking"
                 ? "Database lokal diperiksa sebelum layanan metadata luar."
-                : "Pindai ISBN untuk mengambil metadata dari katalog lokal atau Open Library. Periksa judul, pilih rak, lalu simpan."}
+                : "Pindai ISBN untuk mencari data di katalog lokal atau sumber metadata luar. Periksa judul, pilih rak, lalu simpan."}
             </p>
           </div>
         ) : phase === "copy" && copy ? (
@@ -754,6 +756,8 @@ function BookForm({
             width={128}
             height={184}
             className="book-cover"
+            unoptimized={draft.metadataSource === "slims"}
+            referrerPolicy="no-referrer"
           />
         ) : (
           <div className="book-cover book-cover--empty" aria-hidden="true">

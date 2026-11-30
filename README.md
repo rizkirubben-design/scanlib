@@ -7,7 +7,7 @@ Sistem inventaris dan sirkulasi perpustakaan berbasis pemindaian untuk mencatat 
 - Kamera browser untuk QR, EAN-13, dan Code 128
 - Scanner USB: ISBN lengkap dicari otomatis, dengan atau tanpa akhiran `Enter`
 - Normalisasi ISBN-10 ke ISBN-13
-- Pencarian lokal, Open Library, dan cadangan Google Books; formulir manual tersedia setelah tiga detik tanpa menghentikan pencarian ISBN
+- Pencarian ISBN dari katalog lokal, SLiMS (opsional), Open Library, dan Google Books; formulir manual tersedia setelah tiga detik tanpa menghentikan pencarian
 - Input manual dan peringatan judul serupa
 - Pemisahan judul (`books`) dan eksemplar (`book_copies`)
 - `copy_code` atomik dengan format `KATEGORI-YY-NNNN`
@@ -27,7 +27,7 @@ Sistem inventaris dan sirkulasi perpustakaan berbasis pemindaian untuk mencatat 
 
 ## Alur penerimaan buku
 
-1. Di **Pindai buku**, gunakan scanner USB atau pilih **Kamera → Mulai kamera**. Kode dibaca di perangkat; gambar kamera tidak dikirim ke penyedia metadata. ISBN dicocokkan dengan katalog lokal, lalu [Open Library](https://openlibrary.org/dev/docs/api/books) (tanpa API key), kemudian Google Books jika belum ditemukan.
+1. Di **Pindai buku**, gunakan scanner USB atau pilih **Kamera → Mulai kamera**. Kode dibaca di perangkat; gambar kamera tidak dikirim ke penyedia metadata. ISBN dicocokkan dengan katalog lokal, lalu SLiMS jika dikonfigurasi, lalu [Open Library](https://openlibrary.org/dev/docs/api/books) dan Google Books.
 2. ISBN juga dapat dimasukkan di formulir **Input manual**. Jika respons lambat, setelah tiga detik Anda dapat mengisi formulir sambil menunggu. Pencarian eksternal berhenti paling lambat setelah 12 detik. Hasil eksternal hanya melengkapi kolom kosong; bila ISBN sudah terdaftar, metadata katalog lokal digunakan untuk menambah eksemplar. Jika metadata tidak tersedia, ISBN tetap tersimpan di formulir. Untuk buku tanpa ISBN, biarkan kolom ISBN kosong.
 3. Setelah disimpan, setiap eksemplar memperoleh `copy_code` dan QR unik. Pilih **Buka antrean label QR** untuk mengunduh PDF. QR berisi kode eksemplar, bukan ISBN buatan; pindai kembali untuk inventaris atau sirkulasi.
 
@@ -105,8 +105,18 @@ Untuk preview RBAC lokal/E2E, cookie `scanlib-demo-role` dapat berisi `admin`, `
 | `NEXT_PUBLIC_SUPABASE_URL` | Ya | URL proyek Supabase |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Ya | Publishable key yang tunduk pada RLS |
 | `NEXT_PUBLIC_SITE_URL` | Ya | URL aplikasi dan callback pemulihan kata sandi |
+| `SLIMS_OPAC_URL` | Tidak | URL OPAC publik SLiMS 9 Bulian untuk autofill ISBN; hanya dibaca di server |
 | `GOOGLE_BOOKS_API_KEY` | Tidak | Kuota fallback Google Books yang lebih stabil |
 | `SCANLIB_DEMO_MODE` | Tidak | Empty-state lokal tanpa koneksi database |
+
+### Mengaktifkan autofill ISBN dari SLiMS
+
+1. Gunakan OPAC SLiMS 9 Bulian yang dapat diakses server Scanlib tanpa login. Pastikan hasil pencarian JSON-LD aktif (pengaturan SLiMS `jsonld_result`). Tidak perlu akses MySQL atau API key SLiMS.
+2. Terapkan migrasi `supabase/migrations/202611250005_add_slims_metadata_source.sql` dengan `npx supabase@latest db push` agar Scanlib dapat menyimpan sumber metadata.
+3. Isi `SLIMS_OPAC_URL` dengan URL OPAC, misalnya `https://lib.unj.ac.id/slims2/` untuk [Katalog Buku Universitas Negeri Jakarta](https://lib.unj.ac.id/slims2/). Gunakan URL HTTPS yang tidak mengalihkan permintaan pencarian ke alamat lain. Simpan di `.env.local` dan mulai ulang server, atau di Vercel Project Settings → Environment Variables dan deploy ulang. Biarkan kosong jika tidak menggunakan SLiMS.
+4. Coba pindai ISBN yang ada di OPAC tetapi belum ada di Scanlib. Jika cocok, formulir akan menampilkan sumber **SLiMS**. Untuk menguji katalog UNJ, buka [pencarian ISBN `9786028870221`](https://lib.unj.ac.id/slims2/index.php?search=Search&JSONLD=true&isbn=9786028870221) untuk buku *Pendidikan karakter: kerangka, metode dan aplikasi untuk pendidik dan profesional*. Respons harus berupa JSON dengan daftar `@graph`, bukan halaman HTML.
+
+SLiMS dicoba selama maksimal dua detik. Bila ISBN tidak ditemukan atau OPAC tidak merespons, Scanlib tetap mencoba Open Library dan Google Books. Integrasi ini hanya membaca metadata judul dari OPAC; tidak mengimpor seluruh katalog dan tidak menyinkronkan eksemplar atau peminjaman.
 
 ### Mengapa publishable key, bukan secret key?
 

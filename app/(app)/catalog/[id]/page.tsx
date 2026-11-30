@@ -47,7 +47,9 @@ export default async function BookDetailPage({
             alt={`Sampul ${book.title}`}
             width={180}
             height={260}
-            priority
+            loading="eager"
+            unoptimized={book.metadataSource === "slims"}
+            referrerPolicy="no-referrer"
           />
         ) : (
           <div className="detail-cover detail-cover--empty" aria-hidden="true">
@@ -62,7 +64,7 @@ export default async function BookDetailPage({
             <div><dt>ISBN</dt><dd className="code">{book.isbn13 || "Tanpa ISBN"}</dd></div>
             <div><dt>Penerbit</dt><dd>{book.publisher || "Tidak tercatat"}</dd></div>
             <div><dt>Tahun</dt><dd className="num">{book.publishYear || "Tidak tercatat"}</dd></div>
-            <div><dt>Sumber</dt><dd>{book.metadataSource.replaceAll("_", " ")}</dd></div>
+            <div><dt>Sumber</dt><dd>{book.metadataSource === "slims" ? "SLiMS" : book.metadataSource.replaceAll("_", " ")}</dd></div>
           </dl>
         </div>
         {canManageInventory && (

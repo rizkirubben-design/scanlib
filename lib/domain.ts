@@ -4,7 +4,7 @@ export type BookCondition = "baik" | "rusak_ringan" | "rusak_berat";
 export type CopyStatus = "tersedia" | "dipinjam" | "hilang";
 export type LabelFormat = "qr" | "code128";
 export type LabelLayout = "a4_grid" | "thermal_50x30";
-export type MetadataSource = "manual" | "open_library" | "google_books";
+export type MetadataSource = "manual" | "slims" | "open_library" | "google_books";
 
 export type AppUser = {
   id: string;
@@ -39,6 +39,7 @@ export type RackLocation = {
 export type BookLookup = {
   kind: "book";
   source: "local" | MetadataSource;
+  metadataSource?: MetadataSource; // Original provider of an existing local title.
   localBookId: string | null;
   categoryId: string | null;
   isbn13: string;

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   lookupExternalBook,
   mapGoogleBook,
@@ -48,7 +48,8 @@ describe("book provider mapping", () => {
 });
 
 const isbn = "9780306406157";
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+beforeEach(() => vi.stubEnv("SLIMS_OPAC_URL", undefined));
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("provider fallback", () => {
   it("does not discard a slow Open Library hit when Google is rate limited", async () => {

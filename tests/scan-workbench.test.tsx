@@ -34,6 +34,36 @@ describe("inventory intake", () => {
     expect(createInventoryAction).not.toHaveBeenCalled();
   });
 
+  it("shows SLiMS attribution, previews the cover directly, and saves the source", async () => {
+    const coverUrl = "https://library.example.org/slims/images/docs/fisika.jpg";
+    vi.stubGlobal("fetch", vi.fn(async () => respond({ ...book, source: "slims", coverUrl })));
+    vi.mocked(createInventoryAction).mockResolvedValueOnce({
+      ok: true, data: { bookId: "book", copies: [{ id: "one", code: "UMU-26-0001" }] },
+    });
+    render(<ScanWorkbench {...references} />);
+    enterCode(isbn);
+    fireEvent.submit(scanField().closest("form")!);
+    expect(await screen.findByText("SLiMS")).toBeInTheDocument();
+    expect(screen.getByAltText("Sampul Fisika")).toHaveAttribute("src", coverUrl);
+    fireEvent.click(screen.getByRole("button", { name: "Simpan buku" }));
+    expect(createInventoryAction).toHaveBeenCalledWith(expect.objectContaining({
+      isbn13: isbn, metadataSource: "slims", coverUrl, isManualEntry: false,
+    }));
+    await screen.findByAltText("QR code UMU-26-0001");
+  });
+
+  it("reuses the SLiMS cover when the ISBN is already in the local catalog", async () => {
+    const coverUrl = "https://library.example.org/slims/images/docs/fisika.jpg";
+    vi.stubGlobal("fetch", vi.fn(async () => respond({
+      ...book, source: "local", metadataSource: "slims", localBookId: "existing", coverUrl,
+    })));
+    render(<ScanWorkbench {...references} />);
+    enterCode(isbn);
+    fireEvent.submit(scanField().closest("form")!);
+    expect(await screen.findByText("Judul sudah terdaftar")).toBeInTheDocument();
+    expect(screen.getByAltText("Sampul Fisika")).toHaveAttribute("src", coverUrl);
+  });
+
   it.each([404, 503])("retains a valid normalized ISBN when metadata is unavailable (%i)", async (status) => {
     vi.stubGlobal("fetch", vi.fn(async () => respond({ isbn13: isbn }, status)));
     render(<ScanWorkbench {...references} />);

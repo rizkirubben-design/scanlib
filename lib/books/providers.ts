@@ -3,6 +3,8 @@ import "server-only";
 import { getGoogleBooksApiKey } from "@/lib/env";
 import type { BookLookup } from "@/lib/domain";
 import { normalizeIsbn } from "@/lib/isbn";
+import { parseYear } from "./metadata";
+import { lookupSlimsBook } from "./slims";
 
 // The form becomes editable after three seconds; don't discard a slow valid hit.
 const EXTERNAL_DEADLINE_MS = 12_000;
@@ -32,11 +34,6 @@ type GoogleBooksResponse = {
     };
   }>;
 };
-
-function parseYear(value: string | undefined) {
-  const match = value?.match(/\b(1[0-9]{3}|20[0-9]{2}|21[0-9]{2})\b/);
-  return match ? Number(match[1]) : null;
-}
 
 function secureCoverUrl(value: string | undefined) {
   if (!value) {
@@ -132,6 +129,7 @@ export async function lookupExternalBook(isbn13: string, requestSignal?: AbortSi
   }
 
   let delay: ReturnType<typeof setTimeout> | undefined;
+  const startedAt = Date.now();
   const deadline = setTimeout(() => controller.abort(), EXTERNAL_DEADLINE_MS);
   async function primary() {
     const data = await fetchJson<OpenLibraryResponse>(openLibraryUrl, signal);
@@ -146,17 +144,27 @@ export async function lookupExternalBook(isbn13: string, requestSignal?: AbortSi
     if (!book) throw NOT_LISTED;
     return book;
   }
+  let slimsUnavailable = false;
   try {
+    try {
+      const book = await lookupSlimsBook(isbn13, signal);
+      if (book) return book;
+    } catch {
+      slimsUnavailable = true;
+    }
+    signal.throwIfAborted();
     const preferred = primary();
+    // The SLiMS head start also counts toward the Google Books fallback delay.
+    const fallbackDelay = Math.max(0, GOOGLE_FALLBACK_DELAY_MS - (Date.now() - startedAt));
     const earlyBook = await Promise.race([
       preferred.catch(() => null),
-      new Promise<null>((resolve) => { delay = setTimeout(() => resolve(null), GOOGLE_FALLBACK_DELAY_MS); }),
+      new Promise<null>((resolve) => { delay = setTimeout(() => resolve(null), fallbackDelay); }),
     ]);
     if (earlyBook) return earlyBook;
     // Keep a slow primary eligible even if the fallback misses or is rate limited.
     return await Promise.any([preferred, secondary()]);
   } catch (error) {
-    if (error instanceof AggregateError && error.errors.every((reason) => reason === NOT_LISTED)) return null;
+    if (!slimsUnavailable && error instanceof AggregateError && error.errors.every((reason) => reason === NOT_LISTED)) return null;
     throw error;
   } finally {
     controller.abort();

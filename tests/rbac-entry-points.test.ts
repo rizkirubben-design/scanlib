@@ -15,7 +15,7 @@ import { updatePassword } from "@/app/(app)/reset-password/actions";
 import { getCirculationCopy } from "@/lib/data/circulation";
 import { findLocalBookByIsbn } from "@/lib/data/inventory";
 import { lookupExternalBook } from "@/lib/books/providers";
-import type { UserRole } from "@/lib/domain";
+import type { BookLookup, UserRole } from "@/lib/domain";
 
 vi.mock("react", () => ({ cache: <T,>(fn: T) => fn }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn((path: string) => { throw new Error(`redirect:${path}`); }) }));
@@ -76,6 +76,34 @@ describe("direct API and Server Action access", () => {
       expect(findLocalBookByIsbn).not.toHaveBeenCalled();
       expect(lookupExternalBook).not.toHaveBeenCalled();
     }
+  });
+
+  it("uses the local record before looking up an ISBN externally", async () => {
+    session("admin");
+    const existing = {
+      kind: "book", source: "local", metadataSource: "slims", localBookId: "existing", categoryId: "category",
+      isbn13: "9780306406157", title: "Existing title", authors: [], publisher: null, publishYear: null, coverUrl: null,
+    } satisfies BookLookup;
+    vi.mocked(findLocalBookByIsbn).mockResolvedValueOnce(existing);
+    const response = await lookup(new NextRequest("http://localhost/api/lookup?code=0-306-40615-2"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(existing);
+    expect(lookupExternalBook).not.toHaveBeenCalled();
+  });
+
+  it("accepts SLiMS metadata and passes the source to the inventory RPC", async () => {
+    const client = session("admin");
+    client.rpc.mockResolvedValueOnce({ error: null, data: [{ book_id: "book", copy_id: "copy", copy_code: "UMU-26-0001" }] });
+    const result = await createInventoryAction({
+      existingBookId: null, isbn13: "9780306406157", title: "SLiMS title", author: null,
+      publisher: null, publishYear: null, coverUrl: "https://library.example.org/slims/images/docs/book.jpg",
+      categoryId: "40000000-0000-4000-8000-000000000001", rackLocationId: "40000000-0000-4000-8000-000000000002",
+      condition: "baik", quantity: 1, isManualEntry: false, metadataSource: "slims",
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(client.rpc).toHaveBeenCalledWith("create_book_with_copies", expect.objectContaining({
+      p_metadata_source: "slims", p_is_manual_entry: false,
+    }));
   });
 
   it("circulation returns 403 for member and only looks up copies for admin/staff", async () => {

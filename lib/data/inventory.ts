@@ -345,7 +345,7 @@ export async function findLocalBookByIsbn(isbn13: string) {
 
   const { data } = await supabase
     .from("books")
-    .select("id, isbn_13, title, author, publisher, publish_year, cover_url, category_id")
+    .select("id, isbn_13, title, author, publisher, publish_year, cover_url, category_id, metadata_source")
     .eq("isbn_13", isbn13)
     .maybeSingle();
 
@@ -356,6 +356,7 @@ export async function findLocalBookByIsbn(isbn13: string) {
   return {
     kind: "book" as const,
     source: "local" as const,
+    metadataSource: data.metadata_source,
     localBookId: data.id,
     categoryId: data.category_id,
     isbn13: data.isbn_13,
