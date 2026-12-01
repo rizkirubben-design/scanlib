@@ -3,11 +3,10 @@ import "server-only";
 import { getGoogleBooksApiKey } from "@/lib/env";
 import type { BookLookup } from "@/lib/domain";
 import { normalizeIsbn } from "@/lib/isbn";
-import { parseYear } from "./metadata";
+import { EXTERNAL_DEADLINE_MS, parseYear } from "./metadata";
 import { lookupSlimsBook } from "./slims";
 
-// The form becomes editable after three seconds; don't discard a slow valid hit.
-const EXTERNAL_DEADLINE_MS = 12_000;
+const SLIMS_HEAD_START_MS = 2_000;
 const GOOGLE_FALLBACK_DELAY_MS = 2_500;
 const NOT_LISTED = Symbol("ISBN not listed");
 
@@ -111,6 +110,24 @@ export function mapGoogleBook(
   };
 }
 
+// A head start is not a timeout: a slower provider can still return an exact hit.
+async function duringHeadStart(search: Promise<BookLookup>, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      search.catch(() => null),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function listed(book: BookLookup | null) {
+  if (!book) throw NOT_LISTED;
+  return book;
+}
+
 export async function lookupExternalBook(isbn13: string, requestSignal?: AbortSignal) {
   const controller = new AbortController();
   const signal = requestSignal ? AbortSignal.any([requestSignal, controller.signal]) : controller.signal;
@@ -128,47 +145,35 @@ export async function lookupExternalBook(isbn13: string, requestSignal?: AbortSi
     googleUrl.searchParams.set("key", apiKey);
   }
 
-  let delay: ReturnType<typeof setTimeout> | undefined;
   const startedAt = Date.now();
   const deadline = setTimeout(() => controller.abort(), EXTERNAL_DEADLINE_MS);
   async function primary() {
     const data = await fetchJson<OpenLibraryResponse>(openLibraryUrl, signal);
-    const book = mapOpenLibraryBook(isbn13, data);
-    if (!book) throw NOT_LISTED;
-    return book;
+    return listed(mapOpenLibraryBook(isbn13, data));
   }
   async function secondary() {
     signal.throwIfAborted();
     const data = await fetchJson<GoogleBooksResponse>(googleUrl, signal);
-    const book = mapGoogleBook(isbn13, data);
-    if (!book) throw NOT_LISTED;
-    return book;
+    return listed(mapGoogleBook(isbn13, data));
   }
-  let slimsUnavailable = false;
   try {
-    try {
-      const book = await lookupSlimsBook(isbn13, signal);
-      if (book) return book;
-    } catch {
-      slimsUnavailable = true;
-    }
+    const slims = lookupSlimsBook(isbn13, signal).then(listed);
+    const first = await duringHeadStart(slims, SLIMS_HEAD_START_MS);
+    if (first) return first;
     signal.throwIfAborted();
-    const preferred = primary();
-    // The SLiMS head start also counts toward the Google Books fallback delay.
-    const fallbackDelay = Math.max(0, GOOGLE_FALLBACK_DELAY_MS - (Date.now() - startedAt));
-    const earlyBook = await Promise.race([
-      preferred.catch(() => null),
-      new Promise<null>((resolve) => { delay = setTimeout(() => resolve(null), fallbackDelay); }),
-    ]);
-    if (earlyBook) return earlyBook;
-    // Keep a slow primary eligible even if the fallback misses or is rate limited.
-    return await Promise.any([preferred, secondary()]);
+
+    const openLibrary = primary();
+    const remaining = Math.max(0, GOOGLE_FALLBACK_DELAY_MS - (Date.now() - startedAt));
+    const next = await duringHeadStart(Promise.any([slims, openLibrary]), remaining);
+    if (next) return next;
+    signal.throwIfAborted();
+    return await Promise.any([slims, openLibrary, secondary()]);
   } catch (error) {
-    if (!slimsUnavailable && error instanceof AggregateError && error.errors.every((reason) => reason === NOT_LISTED)) return null;
+    signal.throwIfAborted();
+    if (error instanceof AggregateError && error.errors.every((reason) => reason === NOT_LISTED)) return null;
     throw error;
   } finally {
     controller.abort();
-    clearTimeout(delay);
     clearTimeout(deadline);
   }
 }

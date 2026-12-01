@@ -7,7 +7,9 @@ import { requirePermission } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
 import { AddCopiesForm } from "@/features/catalog/add-copies-form";
 import { CopyControls } from "@/features/catalog/copy-controls";
-import { getBookDetail, getRackLocations } from "@/lib/data/inventory";
+import { BookMetadataControls } from "@/features/catalog/book-metadata-controls";
+import { DeleteInventoryButton } from "@/features/catalog/delete-inventory-button";
+import { getBookDetail, getCategories, getRackLocations } from "@/lib/data/inventory";
 
 export async function generateMetadata({
   params,
@@ -27,7 +29,11 @@ export default async function BookDetailPage({
   const user = await requirePermission("catalog:read");
   const canManageInventory = hasPermission(user.role, "inventory:write");
   const { id } = await params;
-  const [book, racks] = await Promise.all([getBookDetail(id), getRackLocations()]);
+  const [book, racks, categories] = await Promise.all([
+    getBookDetail(id),
+    canManageInventory ? getRackLocations() : [],
+    canManageInventory ? getCategories() : [],
+  ]);
   if (!book) notFound();
 
   return (
@@ -74,11 +80,13 @@ export default async function BookDetailPage({
         )}
       </section>
 
+      {canManageInventory && <BookMetadataControls key={book.id} book={book} categories={categories} />}
+
       <section className="copies-section" aria-labelledby="copies-title">
         <div className="copies-section__heading">
           <div>
             <h2 id="copies-title">Eksemplar fisik</h2>
-            <p className="num">{book.copies.length} eksemplar terdaftar</p>
+            <p className="num" role="status">{book.copies.length} eksemplar terdaftar</p>
           </div>
           {hasPermission(user.role, "labels:manage") && book.copies.some((copy) => !copy.isLabelPrinted) && (
             <Link className="button" href="/labels">
@@ -102,6 +110,7 @@ export default async function BookDetailPage({
                   <th>Rak, kondisi, status</th>
                   <th>Label</th>
                   <th>Dibuat</th>
+                  {canManageInventory && <th>Tindakan</th>}
                 </tr>
               </thead>
               <tbody>
@@ -130,6 +139,15 @@ export default async function BookDetailPage({
                     <td data-label="Dibuat">
                       {new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" }).format(new Date(copy.createdAt))}
                     </td>
+                    {canManageInventory && (
+                      <td data-label="Tindakan">
+                        <DeleteInventoryButton
+                          target={{ kind: "copy", bookId: book.id, copyId: copy.id, code: copy.copyCode }}
+                          blocked={copy.status === "dipinjam" ? "Eksemplar sedang dipinjam."
+                            : copy.hasLoanHistory ? "Eksemplar memiliki riwayat peminjaman." : undefined}
+                        />
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

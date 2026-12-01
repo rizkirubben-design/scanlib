@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isValidIsbn13 } from "@/lib/isbn";
+import { normalizeIsbn } from "@/lib/isbn";
 
 export const bookConditionSchema = z.enum([
   "baik",
@@ -11,13 +11,13 @@ export const copyStatusSchema = z.enum(["tersedia", "dipinjam", "hilang"]);
 
 export const createInventorySchema = z.object({
   existingBookId: z.uuid().nullable(),
-  isbn13: z
-    .string()
-    .trim()
-    .nullable()
-    .refine((value) => value === null || isValidIsbn13(value), {
-      message: "ISBN-13 tidak valid.",
-    }),
+  isbn13: z.string().trim().max(64).nullable().transform((value, ctx) => {
+    if (!value) return null;
+    const isbn = normalizeIsbn(value);
+    if (isbn) return isbn.isbn13;
+    ctx.addIssue({ code: "custom", message: "ISBN tidak valid. Masukkan ISBN-10 atau ISBN-13 yang benar, atau kosongkan kolom ISBN." });
+    return z.NEVER;
+  }),
   title: z.string().trim().min(1).max(300),
   author: z.string().trim().max(300).nullable(),
   publisher: z.string().trim().max(200).nullable(),
@@ -30,6 +30,12 @@ export const createInventorySchema = z.object({
   isManualEntry: z.boolean(),
   metadataSource: z.enum(["manual", "slims", "open_library", "google_books"]),
 });
+
+export const deleteBookSchema = z.object({ bookId: z.uuid() });
+export const deleteCopySchema = deleteBookSchema.extend({ copyId: z.uuid() });
+export const updateBookSchema = createInventorySchema.pick({
+  isbn13: true, title: true, author: true, publisher: true, publishYear: true, categoryId: true,
+}).extend(deleteBookSchema.shape);
 
 export const updateCopySchema = z.object({
   copyId: z.uuid(),

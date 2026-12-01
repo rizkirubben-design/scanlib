@@ -1,8 +1,6 @@
 // @vitest-environment node
-import { readFileSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
-import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
-import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
+import type { PGlite } from "@electric-sql/pglite";
+import { openInventoryTestDb } from "./helpers/inventory-db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const ids = {
@@ -26,42 +24,27 @@ async function asUser<T>(id: string | null, run: () => Promise<T>) {
   try { return await run(); } finally { await db.exec("reset role"); }
 }
 
-async function createBook(id: string) {
+async function createBook(id: string, quantity = 1) {
   return asUser(id, () => db.query<{ book_id: string; copy_id: string; copy_code: string }>(`
     select * from public.create_book_with_copies(
       null, null, 'RBAC Test Book', 'Author', null, null, null,
       (select id from public.categories where code = 'UMU'),
       (select id from public.rack_locations where code = 'A1'),
-      'baik', 1, true, 'manual'
+      'baik', $1, true, 'manual'
     )
-  `));
+  `, [quantity]));
 }
 
 beforeAll(async () => {
-  db = new PGlite({ extensions: { pg_trgm, pgcrypto } });
-  await db.exec(`
-    create schema extensions;
-    create role anon nologin;
-    create role authenticated nologin;
-    create schema auth;
-    create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb);
-    create function auth.uid() returns uuid language sql stable as
-      $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
-    grant usage on schema auth, public to anon, authenticated;
-    grant execute on function auth.uid() to anon, authenticated;
-  `);
-  const migrate = async (file: string) => db.exec(readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"));
-  await migrate("202611250001_initial_inventory.sql");
-  await migrate("202611250002_circulation_and_opac.sql");
-  // Existing staff assignments must survive the upgrade.
-  await db.query("insert into auth.users(id, email) values ($1, 'admin@example.com'), ($2, 'staff@example.com')", [ids.admin, ids.staff]);
-  await db.query("update public.profiles set role = 'admin' where id = $1", [ids.admin]);
-  await migrate("202611250003_add_member_role.sql");
-  await migrate("202611250004_role_based_access.sql");
-  await migrate("202611250005_add_slims_metadata_source.sql");
+  db = await openInventoryTestDb(async (database, file) => {
+    if (file !== "202611250003_add_member_role.sql") return;
+    // Existing staff assignments must survive the upgrade.
+    await database.query("insert into auth.users(id, email) values ($1, 'admin@example.com'), ($2, 'staff@example.com')", [ids.admin, ids.staff]);
+    await database.query("update public.profiles set role = 'admin' where id = $1", [ids.admin]);
+  });
   // Metadata must not be able to grant roles or disable the default profile.
   await db.query("insert into auth.users(id, email, raw_user_meta_data) values ($1, 'member@example.com', '{\"role\":\"admin\",\"is_active\":false}'::jsonb), ($2, 'inactive@example.com', '{}'::jsonb), ($3, 'second@example.com', '{}'::jsonb)", [ids.member, ids.inactive, ids.secondAdmin]);
-  await db.query("update public.profiles set role = 'staff', is_active = false where id = $1", [ids.inactive]);
+  await db.query("update public.profiles set role = 'admin', is_active = false where id = $1", [ids.inactive]);
   const created = await createBook(ids.admin);
   ({ book_id: bookId, copy_id: copyId, copy_code: copyCode } = created.rows[0]);
   const rack = await db.query<{ id: string }>("select id from public.rack_locations where code = 'A1'");
@@ -192,16 +175,91 @@ describe("three-role database authorization", () => {
     expect(count.rows[0].total).toBe(1);
   });
 
-  it("persists SLiMS provenance through the inventory RPC", async () => {
-    const created = await asUser(ids.admin, () => db.query<{ book_id: string }>(
+  it.each(["9780306406157", null])("persists SLiMS provenance through the inventory RPC (ISBN: %s)", async (isbn) => {
+    const created = await asUser(ids.admin, () => db.query<{ book_id: string; copy_id: string }>(
       `select * from public.create_book_with_copies(
-        null, '9780306406157', 'SLiMS test title', null, null, null, null,
+        null, $2, 'SLiMS test title', null, null, null, null,
         (select id from public.categories where code = 'UMU'), $1, 'baik', 1, false, 'slims'
-      )`, [rackId],
+      )`, [rackId, isbn],
     ));
     const result = await asUser(ids.admin, () => db.query(
-      "select metadata_source, is_manual_entry from public.books where id = $1", [created.rows[0].book_id],
+      `select b.title, b.isbn_13, b.metadata_source, b.is_manual_entry, c.id as copy_id
+       from public.books b join public.book_copies c on c.book_id = b.id where b.id = $1`, [created.rows[0].book_id],
     ));
-    expect(result.rows).toEqual([{ metadata_source: "slims", is_manual_entry: false }]);
+    expect(result.rows).toEqual([{
+      title: "SLiMS test title", isbn_13: isbn, metadata_source: "slims", is_manual_entry: false, copy_id: created.rows[0].copy_id,
+    }]);
+  });
+});
+
+const editMetadata = `select public.update_book_metadata($1, $2, '  Edisi diperiksa  ', '  Penulis  ', ' ', 2017::smallint, $3)`;
+const deleteCopy = "select public.delete_book_copy($1, $2)";
+const deleteBook = "select public.delete_empty_book($1)";
+
+describe("catalog edits and deletes", () => {
+  it.each([null, ids.member, ids.staff, ids.inactive, ids.missing])("denies every catalog mutation to %s", async (id) => {
+    const denied = id ? /admin/ : /permission denied/;
+    await expect(asUser(id, () => db.query(editMetadata, [bookId, null, null]))).rejects.toThrow(denied);
+    await expect(asUser(id, () => db.query(deleteCopy, [bookId, copyId]))).rejects.toThrow(denied);
+    await expect(asUser(id, () => db.query(deleteBook, [bookId]))).rejects.toThrow(denied);
+  });
+
+  it("corrects edition data in place without merging ISBNs, changing copy codes or assigning inactive categories", async () => {
+    const { rows: [edition, secondCopy] } = await createBook(ids.admin, 2);
+    const { rows: [other] } = await createBook(ids.admin);
+    const { rows: [category] } = await db.query<{ id: string }>("insert into public.categories(code, name) values ('EDT', 'Edisi') returning id");
+    const setMetadata = (id: string, isbn: string | null) => asUser(ids.admin, () => db.query(editMetadata, [id, isbn, category.id]));
+    const isbn = "9786024246945";
+    await setMetadata(edition.book_id, isbn);
+    await expect(setMetadata(other.book_id, isbn)).rejects.toThrow(/ISBN sudah dipakai/);
+    await expect(setMetadata(edition.book_id, "9786024246946")).rejects.toThrow(/ISBN-13 tidak valid/);
+    const stored = await db.query(`select b.title, b.isbn_13, b.author, b.publisher, b.publish_year, b.category_id,
+      b.metadata_source, c.copy_code from public.books b join public.book_copies c on c.book_id = b.id where b.id = $1 order by c.copy_code`, [edition.book_id]);
+    const expected = { title: "Edisi diperiksa", isbn_13: isbn, author: "Penulis", publisher: null,
+      publish_year: 2017, category_id: category.id, metadata_source: "manual" };
+    expect(stored.rows).toEqual([edition.copy_code, secondCopy.copy_code].map(copy_code => ({ ...expected, copy_code })));
+    await db.query("update public.categories set is_active = false where id = $1", [category.id]);
+    await expect(setMetadata(other.book_id, null)).rejects.toThrow(/kategori yang masih aktif/);
+    await setMetadata(edition.book_id, null); // Removing an incorrect ISBN may retain the title's old category.
+    expect((await db.query("select isbn_13, category_id from public.books where id = $1", [edition.book_id])).rows)
+      .toEqual([{ isbn_13: null, category_id: category.id }]);
+    expect((await db.query("select title, isbn_13 from public.books where id = $1", [other.book_id])).rows)
+      .toEqual([{ title: "RBAC Test Book", isbn_13: null }]);
+    await expect(setMetadata(ids.missing, null)).rejects.toThrow(/tidak ditemukan/);
+  });
+
+  it("deletes one copy at a time without recycling codes, and only deletes explicitly selected empty titles", async () => {
+    const { rows: [first, second] } = await createBook(ids.admin, 2);
+    const removeTitle = () => asUser(ids.admin, () => db.query(deleteBook, [first.book_id]));
+    const removeCopy = (parent: string, copy: string) => asUser(ids.admin, () => db.query(deleteCopy, [parent, copy]));
+    await expect(asUser(ids.admin, () => db.query("delete from public.book_copies where id = $1", [first.copy_id]))).rejects.toThrow(/permission denied/);
+    await expect(asUser(ids.admin, () => db.query("delete from public.books where id = $1", [first.book_id]))).rejects.toThrow(/permission denied/);
+    await expect(removeCopy(bookId, first.copy_id)).rejects.toThrow(/tidak ditemukan pada judul/);
+    await removeCopy(first.book_id, first.copy_id);
+    await expect(removeTitle()).rejects.toThrow(/masih memiliki eksemplar/);
+    expect((await db.query("select copy_code from public.book_copies where book_id = $1", [first.book_id])).rows).toEqual([{ copy_code: second.copy_code }]);
+    await removeCopy(first.book_id, second.copy_id);
+    expect((await db.query("select id from public.books where id=$1", [first.book_id])).rows).toHaveLength(1);
+    await removeTitle();
+    expect((await db.query("select id from public.books where id=$1", [first.book_id])).rows).toHaveLength(0);
+    await expect(removeTitle()).rejects.toThrow(/tidak ditemukan/);
+    const { rows: [newCopy] } = await createBook(ids.admin);
+    expect(Number(newCopy.copy_code.slice(-4))).toBeGreaterThan(Number(second.copy_code.slice(-4)));
+  });
+
+  it("deletes an eligible sibling while keeping the title, previously borrowed copy and its loan history", async () => {
+    const { rows: [copy, sibling] } = await createBook(ids.admin, 2);
+    const { rows: [loan] } = await asUser(ids.staff, () => db.query<{ id: string }>(
+      "select public.borrow_copy($1, 'Pembaca', 'reader@example.com') as id", [copy.copy_code]));
+    const remove = () => asUser(ids.admin, () => db.query(deleteCopy, [copy.book_id, copy.copy_id]));
+    await expect(remove()).rejects.toThrow(/sedang dipinjam/);
+    await asUser(ids.staff, () => db.query("select public.return_copy($1)", [loan.id]));
+    await expect(remove()).rejects.toThrow(/riwayat peminjaman/);
+    await asUser(ids.admin, () => db.query(deleteCopy, [copy.book_id, sibling.copy_id]));
+    expect((await db.query(`select b.id, c.copy_code from public.books b join public.book_copies c on c.book_id = b.id
+      where b.id = $1`, [copy.book_id])).rows).toEqual([{ id: copy.book_id, copy_code: copy.copy_code }]);
+    await expect(asUser(ids.admin, () => db.query(deleteBook, [copy.book_id]))).rejects.toThrow(/masih memiliki eksemplar/);
+    expect((await asUser(ids.staff, () => db.query("select status, copy_code from public.loan_records where id = $1", [loan.id]))).rows)
+      .toEqual([{ status: "selesai", copy_code: copy.copy_code }]);
   });
 });

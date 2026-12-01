@@ -1,8 +1,6 @@
 // @vitest-environment node
-import { readFileSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
-import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
-import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
+import type { PGlite } from "@electric-sql/pglite";
+import { openInventoryTestDb } from "./helpers/inventory-db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const adminId = "30000000-0000-4000-8000-000000000003";
@@ -29,21 +27,7 @@ async function returnLoan(id: string) {
 }
 
 beforeAll(async () => {
-  db = new PGlite({ extensions: { pg_trgm, pgcrypto } });
-  await db.exec(`
-    create schema extensions;
-    create role anon nologin;
-    create role authenticated nologin;
-    create schema auth;
-    create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb);
-    create function auth.uid() returns uuid language sql stable as
-      $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
-    grant usage on schema auth, public to anon, authenticated;
-    grant execute on function auth.uid() to anon, authenticated;
-  `);
-  for (const file of ["202611250001_initial_inventory.sql", "202611250002_circulation_and_opac.sql", "202611250003_add_member_role.sql", "202611250004_role_based_access.sql"]) {
-    await db.exec(readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"));
-  }
+  db = await openInventoryTestDb();
   await db.query("insert into auth.users(id, email) values ($1, 'staff@example.com'), ($2, 'inactive@example.com'), ($3, 'admin@example.com')", [staffId, inactiveId, adminId]);
   await db.query("update public.profiles set role = 'staff' where id = any($1::uuid[])", [[staffId, inactiveId]]);
   await db.query("update public.profiles set role = 'admin' where id = $1", [adminId]);

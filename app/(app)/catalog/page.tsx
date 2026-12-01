@@ -78,6 +78,7 @@ export default async function CatalogPage({
         )}
       </header>
 
+      {canManageInventory && value("deleted") === "book" && <p className="inline-notice" role="status">Judul telah dihapus dari katalog.</p>}
       <CatalogFilters
         key={[query, category, rack, condition, status].join("|")}
         categories={categories}

@@ -4,6 +4,7 @@ import { requirePermission, requireStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import type {
   BookDetail,
+  BookLookup,
   CatalogBook,
   Category,
   CopyLookup,
@@ -212,9 +213,11 @@ export async function getBookDetail(id: string): Promise<BookDetail | null> {
   const { data, error } = await supabase
     .from("books")
     .select(
-      "id, isbn_13, title, author, publisher, publish_year, cover_url, category_id, is_manual_entry, metadata_source, created_at, categories!inner(code, name), book_copies(id, copy_code, rack_location_id, condition, status, is_label_printed, label_print_count, created_at, rack_locations!inner(code))",
+      "id, isbn_13, title, author, publisher, publish_year, cover_url, category_id, is_manual_entry, metadata_source, created_at, categories!inner(code, name), book_copies(id, copy_code, rack_location_id, condition, status, is_label_printed, label_print_count, created_at, rack_locations!inner(code), loans(id))",
     )
     .eq("id", id)
+    // Existence only: do not load the loan history or borrower details.
+    .limit(1, { referencedTable: "book_copies.loans" })
     .single();
 
   if (error || !data) {
@@ -228,6 +231,7 @@ export async function getBookDetail(id: string): Promise<BookDetail | null> {
     rack_location_id: string;
     condition: BookDetail["copies"][number]["condition"];
     status: BookDetail["copies"][number]["status"];
+    loans: Array<{ id: string }>;
     is_label_printed: boolean;
     label_print_count: number;
     created_at: string;
@@ -256,6 +260,7 @@ export async function getBookDetail(id: string): Promise<BookDetail | null> {
         rackCode: copy.rack_locations.code,
         condition: copy.condition,
         status: copy.status,
+        hasLoanHistory: copy.loans.length > 0,
         isLabelPrinted: copy.is_label_printed,
         labelPrintCount: copy.label_print_count,
         createdAt: copy.created_at,
@@ -337,25 +342,25 @@ export async function getLabelsByIds(copyIds: string[]) {
 }
 
 export async function findLocalBookByIsbn(isbn13: string) {
-  await requirePermission("inventory:write");
-  const supabase = await createClient();
-  if (!supabase) {
-    return null;
-  }
+  const [book] = await findLocalBooksByIsbn([isbn13]);
+  return book ?? null;
+}
 
-  const { data } = await supabase
+export async function findLocalBooksByIsbn(isbns: string[]): Promise<BookLookup[]> {
+  await requirePermission("inventory:write");
+  if (!isbns.length) return [];
+  const supabase = await createClient();
+  if (!supabase) return [];
+
+  const { data: rows, error } = await supabase
     .from("books")
     .select("id, isbn_13, title, author, publisher, publish_year, cover_url, category_id, metadata_source")
-    .eq("isbn_13", isbn13)
-    .maybeSingle();
+    .in("isbn_13", [...new Set(isbns)]);
+  if (error) throw new Error("Katalog lokal tidak dapat diperiksa.");
 
-  if (!data) {
-    return null;
-  }
-
-  return {
-    kind: "book" as const,
-    source: "local" as const,
+  return (rows ?? []).map((data) => ({
+    kind: "book",
+    source: "local",
     metadataSource: data.metadata_source,
     localBookId: data.id,
     categoryId: data.category_id,
@@ -369,7 +374,7 @@ export async function findLocalBookByIsbn(isbn13: string) {
     publisher: data.publisher,
     publishYear: data.publish_year,
     coverUrl: data.cover_url,
-  };
+  }));
 }
 
 export async function findLocalCopyByCode(code: string): Promise<CopyLookup | null> {

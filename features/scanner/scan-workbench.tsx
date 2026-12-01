@@ -23,6 +23,7 @@ import {
 import { createInventoryAction } from "@/app/actions/inventory";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SlimsTitleSearch } from "./slims-title-search";
 import { looksLikeCopyCode, normalizeIsbn } from "@/lib/isbn";
 import type {
   BookCondition,
@@ -88,7 +89,7 @@ function draftFromLookup(
   return {
     ...emptyDraft(categories, racks),
     existingBookId: book.localBookId,
-    isbn13: book.isbn13,
+    isbn13: book.isbn13 ?? "",
     title: book.title,
     author: book.authors.join(", "),
     publisher: book.publisher ?? "",
@@ -113,10 +114,12 @@ export function ScanWorkbench({
   categories,
   racks,
   initialManual = false,
+  slimsEnabled = false,
 }: {
   categories: Category[];
   racks: RackLocation[];
   initialManual?: boolean;
+  slimsEnabled?: boolean;
 }) {
   const [mode, setMode] = useState<ScannerMode>("usb");
   const [phase, setPhase] = useState<Phase>(initialManual ? "manual" : "idle");
@@ -389,6 +392,24 @@ export function ScanWorkbench({
     else autoTimer.current = window.setTimeout(search, 350);
   }
 
+  function chooseSlimsTitle(selected: BookLookup) {
+    cancelLookup();
+    const metadata = draftFromLookup(selected, categories, racks);
+    setBook(selected);
+    setDraft((current) => ({
+      ...metadata,
+      isbn13: metadata.isbn13 || normalizeIsbn(current.isbn13)?.isbn13 || "",
+      categoryId: selected.categoryId ?? current.categoryId,
+      rackLocationId: current.rackLocationId, condition: current.condition, quantity: current.quantity,
+    }));
+    setSaveError("");
+    if (selected.title !== draft.title) setSimilarBooks([]);
+    // A title without an ISBN can still correspond to an existing local book.
+    setPhase(selected.isbn13 || selected.localBookId ? "book" : "manual");
+    setMessage(selected.localBookId ? "Judul sudah ada. Tambahkan eksemplar tanpa membuat judul baru."
+      : "Data edisi dari SLiMS sudah terisi. Periksa sebelum menyimpan.");
+  }
+
   function chooseSimilar(item: SimilarBook) {
     cancelLookup();
     setDraft((current) => ({
@@ -571,7 +592,7 @@ export function ScanWorkbench({
         <p className="scanner-message" role="status">{message}</p>
         <div className="manual-option">
           <QrCode aria-hidden="true" size={22} />
-          <div><h3>Buku tanpa ISBN?</h3><p>Catat judul dan buat QR unik per eksemplar.</p></div>
+          <div><h3>Buku tanpa ISBN?</h3><p>{slimsEnabled ? "Buka input manual untuk mencari judul di SLiMS atau mengisi sendiri." : "Catat judul dan buat QR unik per eksemplar."}</p></div>
           <Button variant="outline" type="button" onClick={() => openManual()} disabled={saving || phase === "manual"}>Input manual</Button>
         </div>
       </section>
@@ -636,6 +657,7 @@ export function ScanWorkbench({
             changeDraftIsbn={changeDraftIsbn}
             clearSimilarBooks={() => setSimilarBooks([])}
             chooseSimilar={chooseSimilar}
+            chooseSlimsTitle={slimsEnabled ? chooseSlimsTitle : undefined}
             saveBook={saveBook}
             saving={saving}
             errorMessage={saveError || null}
@@ -723,6 +745,7 @@ function BookForm({
   changeDraftIsbn,
   clearSimilarBooks,
   chooseSimilar,
+  chooseSlimsTitle,
   saveBook,
   saving,
   errorMessage,
@@ -737,6 +760,7 @@ function BookForm({
   changeDraftIsbn: (value: string, immediate?: boolean) => void;
   clearSimilarBooks: () => void;
   chooseSimilar: (book: SimilarBook) => void;
+  chooseSlimsTitle?: (book: BookLookup) => void;
   saveBook: (event: React.FormEvent<HTMLFormElement>) => Promise<void>;
   saving: boolean;
   errorMessage: string | null;
@@ -746,6 +770,7 @@ function BookForm({
     if (phase === "manual") titleRef.current?.focus();
   }, [phase]);
   const existing = Boolean(draft.existingBookId);
+  const isbn13 = normalizeIsbn(draft.isbn13)?.isbn13;
   return (
     <form className="book-confirmation" onSubmit={saveBook}>
       <div className="book-confirmation__summary">
@@ -790,7 +815,7 @@ function BookForm({
             onChange={(event) =>
               {
                 const title = event.target.value;
-                if (title.trim().length < 3) clearSimilarBooks();
+                clearSimilarBooks();
                 setDraft((current) => ({ ...current, title, existingBookId: phase === "manual" ? null : current.existingBookId }));
               }
             }
@@ -800,6 +825,11 @@ function BookForm({
           />
           <p className="field__help">{existing ? "Metadata judul dipakai dari katalog lokal." : "Saran judul serupa muncul saat Anda mengetik."}</p>
         </div>
+
+        {!existing && chooseSlimsTitle && (
+          <SlimsTitleSearch key={`${draft.title}\u0000${draft.isbn13}`}
+            title={draft.title} isbn13={isbn13 ?? ""} saving={saving} onChoose={chooseSlimsTitle} />
+        )}
 
         {phase === "manual" && similarBooks.length > 0 && (
           <div className="similar-books form-grid__wide" aria-label="Judul serupa">

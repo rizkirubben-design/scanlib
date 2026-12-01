@@ -1,20 +1,30 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { requireAdmin, requirePermission } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import {
   categorySchema,
   createInventorySchema,
+  deleteBookSchema,
+  deleteCopySchema,
   markLabelsSchema,
   rackSchema,
   settingsSchema,
+  updateBookSchema,
   updateCopySchema,
 } from "@/lib/validation";
 
 type ActionResult<T = undefined> =
   | { ok: true; data: T }
   | { ok: false; message: string; fields?: Record<string, string[]> };
+
+function revalidateInventory(bookId?: string) {
+  if (bookId) revalidatePath(`/catalog/${bookId}`);
+  else revalidatePath("/catalog/[id]", "page");
+  for (const path of ["/catalog", "/dashboard", "/labels", "/opac", "/circulation"]) revalidatePath(path);
+}
 
 export async function createInventoryAction(
   input: unknown,
@@ -66,10 +76,7 @@ export async function createInventoryAction(
     copy_id: string;
     copy_code: string;
   }>;
-  revalidatePath("/dashboard");
-  revalidatePath("/catalog");
-  revalidatePath("/labels");
-  revalidatePath("/opac");
+  revalidateInventory(rows[0].book_id);
 
   return {
     ok: true,
@@ -103,11 +110,55 @@ export async function updateCopyAction(input: unknown): Promise<ActionResult> {
     return { ok: false, message: error.message };
   }
 
-  revalidatePath("/dashboard");
-  revalidatePath("/catalog");
-  revalidatePath("/labels");
-  revalidatePath("/opac");
+  revalidateInventory();
   return { ok: true, data: undefined };
+}
+
+export async function updateBookAction(input: unknown): Promise<ActionResult> {
+  await requirePermission("inventory:write");
+  const parsed = updateBookSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, message: parsed.error.flatten().fieldErrors.isbn13?.[0] ?? "Periksa judul, kategori, dan data terbit buku." };
+  }
+  const supabase = await createClient();
+  if (!supabase) return { ok: false, message: "Mode pratinjau tidak menyimpan perubahan katalog." };
+
+  const book = parsed.data;
+  const { error } = await supabase.rpc("update_book_metadata", {
+    p_book_id: book.bookId, p_title: book.title, p_isbn_13: book.isbn13, p_author: book.author,
+    p_publisher: book.publisher, p_publish_year: book.publishYear, p_category_id: book.categoryId,
+  });
+  if (error) return { ok: false, message: error.message };
+  revalidateInventory(book.bookId);
+  return { ok: true, data: undefined };
+}
+
+export async function deleteCopyAction(input: unknown): Promise<ActionResult> {
+  await requirePermission("inventory:write");
+  const parsed = deleteCopySchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: "Eksemplar tidak valid." };
+  const supabase = await createClient();
+  if (!supabase) return { ok: false, message: "Mode pratinjau tidak menghapus data." };
+
+  const { bookId, copyId } = parsed.data;
+  const { error } = await supabase.rpc("delete_book_copy", { p_book_id: bookId, p_copy_id: copyId });
+  if (error) return { ok: false, message: error.message };
+  revalidateInventory(bookId);
+  return { ok: true, data: undefined };
+}
+
+export async function deleteBookAction(input: unknown): Promise<ActionResult> {
+  await requirePermission("inventory:write");
+  const parsed = deleteBookSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: "Judul tidak valid." };
+  const supabase = await createClient();
+  if (!supabase) return { ok: false, message: "Mode pratinjau tidak menghapus data." };
+
+  const { bookId } = parsed.data;
+  const { error } = await supabase.rpc("delete_empty_book", { p_book_id: bookId });
+  if (error) return { ok: false, message: error.message };
+  revalidateInventory(bookId);
+  redirect("/catalog?deleted=book");
 }
 
 export async function markLabelsPrintedAction(input: unknown): Promise<ActionResult<{ count: number }>> {

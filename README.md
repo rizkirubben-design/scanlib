@@ -11,7 +11,7 @@ Sistem inventaris dan sirkulasi perpustakaan berbasis pemindaian untuk mencatat 
 - Input manual dan peringatan judul serupa
 - Pemisahan judul (`books`) dan eksemplar (`book_copies`)
 - `copy_code` atomik dengan format `KATEGORI-YY-NNNN`
-- Katalog, filter stok, kondisi, lokasi, dan status
+- Katalog, filter stok, kondisi, lokasi, dan status; admin dapat mengoreksi metadata dan menghapus judul kosong atau eksemplar tanpa riwayat pinjam.
 - PDF Grid A4 atau thermal 50 × 30 mm
 - Supabase Auth, RLS, dan tiga peran: `admin`, `staff`, `member`
 - Manifest PWA dan antarmuka responsif berbahasa Indonesia
@@ -29,7 +29,14 @@ Sistem inventaris dan sirkulasi perpustakaan berbasis pemindaian untuk mencatat 
 
 1. Di **Pindai buku**, gunakan scanner USB atau pilih **Kamera → Mulai kamera**. Kode dibaca di perangkat; gambar kamera tidak dikirim ke penyedia metadata. ISBN dicocokkan dengan katalog lokal, lalu SLiMS jika dikonfigurasi, lalu [Open Library](https://openlibrary.org/dev/docs/api/books) dan Google Books.
 2. ISBN juga dapat dimasukkan di formulir **Input manual**. Jika respons lambat, setelah tiga detik Anda dapat mengisi formulir sambil menunggu. Pencarian eksternal berhenti paling lambat setelah 12 detik. Hasil eksternal hanya melengkapi kolom kosong; bila ISBN sudah terdaftar, metadata katalog lokal digunakan untuk menambah eksemplar. Jika metadata tidak tersedia, ISBN tetap tersimpan di formulir. Untuk buku tanpa ISBN, biarkan kolom ISBN kosong.
-3. Setelah disimpan, setiap eksemplar memperoleh `copy_code` dan QR unik. Pilih **Buka antrean label QR** untuk mengunduh PDF. QR berisi kode eksemplar, bukan ISBN buatan; pindai kembali untuk inventaris atau sirkulasi.
+3. Jika edisi belum cocok, pilih **Cari judul di SLiMS** dari draf untuk membandingkan hasil tanpa mengulang pemindaian. Periksa tahun, penerbit, dan edisi sebelum memilih hasil.
+4. Setelah disimpan, setiap eksemplar memperoleh `copy_code` dan QR unik. Pilih **Buka antrean label QR** untuk mengunduh PDF. QR berisi kode eksemplar, bukan ISBN buatan; pindai kembali untuk inventaris atau sirkulasi.
+
+### Mengoreksi katalog
+
+Di **Katalog → Buka**, admin dapat memilih **Edit data judul** untuk memperbaiki judul, penulis, penerbit, tahun, ISBN, atau kategori. Perubahan berlaku ke semua eksemplar tanpa mengganti kode atau sumber metadata. ISBN yang sudah dipakai judul lain ditolak, bukan digabungkan. Rak, kondisi, dan status dikelola per eksemplar; peminjaman/pengembalian tetap melalui sirkulasi.
+
+**Hapus eksemplar** meminta konfirmasi yang menampilkan kode eksemplar dan tidak menghapus judul atau kopi lain. Eksemplar yang sedang atau pernah dipinjam tidak dapat dihapus. **Hapus judul** baru tersedia setelah tidak ada eksemplar dan memerlukan konfirmasi terpisah. Terapkan `supabase/migrations/202611250007_catalog_edits_and_deletes.sql` sebelum memakai fitur ini.
 
 ## Menjalankan secara lokal
 
@@ -105,18 +112,30 @@ Untuk preview RBAC lokal/E2E, cookie `scanlib-demo-role` dapat berisi `admin`, `
 | `NEXT_PUBLIC_SUPABASE_URL` | Ya | URL proyek Supabase |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Ya | Publishable key yang tunduk pada RLS |
 | `NEXT_PUBLIC_SITE_URL` | Ya | URL aplikasi dan callback pemulihan kata sandi |
-| `SLIMS_OPAC_URL` | Tidak | URL OPAC publik SLiMS 9 Bulian untuk autofill ISBN; hanya dibaca di server |
+| `SLIMS_OPAC_URL` | Tidak | URL OPAC publik SLiMS untuk pencarian ISBN dan judul; hanya dibaca di server |
+| `SLIMS_TITLE_FALLBACK_URL` | Tidak | URL OPAC cadangan khusus judul; default UNIMED jika katalog utama UNEJ. Setel kosong untuk menonaktifkan cadangan. |
 | `GOOGLE_BOOKS_API_KEY` | Tidak | Kuota fallback Google Books yang lebih stabil |
 | `SCANLIB_DEMO_MODE` | Tidak | Empty-state lokal tanpa koneksi database |
 
-### Mengaktifkan autofill ISBN dari SLiMS
+### Mengaktifkan pencarian ISBN dan judul dari SLiMS
 
 1. Gunakan OPAC SLiMS 9 Bulian yang dapat diakses server Scanlib tanpa login. Pastikan hasil pencarian JSON-LD aktif (pengaturan SLiMS `jsonld_result`). Tidak perlu akses MySQL atau API key SLiMS.
-2. Terapkan migrasi `supabase/migrations/202611250005_add_slims_metadata_source.sql` dengan `npx supabase@latest db push` agar Scanlib dapat menyimpan sumber metadata.
-3. Isi `SLIMS_OPAC_URL` dengan URL OPAC, misalnya `https://lib.unj.ac.id/slims2/` untuk [Katalog Buku Universitas Negeri Jakarta](https://lib.unj.ac.id/slims2/). Gunakan URL HTTPS yang tidak mengalihkan permintaan pencarian ke alamat lain. Simpan di `.env.local` dan mulai ulang server, atau di Vercel Project Settings → Environment Variables dan deploy ulang. Biarkan kosong jika tidak menggunakan SLiMS.
-4. Coba pindai ISBN yang ada di OPAC tetapi belum ada di Scanlib. Jika cocok, formulir akan menampilkan sumber **SLiMS**. Untuk menguji katalog UNJ, buka [pencarian ISBN `9786028870221`](https://lib.unj.ac.id/slims2/index.php?search=Search&JSONLD=true&isbn=9786028870221) untuk buku *Pendidikan karakter: kerangka, metode dan aplikasi untuk pendidik dan profesional*. Respons harus berupa JSON dengan daftar `@graph`, bukan halaman HTML.
+2. Terapkan migrasi hingga `supabase/migrations/202611250006_preserve_slims_without_isbn.sql` dengan `npx supabase@latest db push` agar sumber metadata SLiMS tersimpan, termasuk untuk buku tanpa ISBN.
+3. Contoh konfigurasi memakai [Perpustakaan Universitas Jember (UNEJ)](https://library.unej.ac.id/): `SLIMS_OPAC_URL=https://library.unej.ac.id/`. Simpan di `.env.local` dan mulai ulang server, atau setel di Vercel Project Settings → Environment Variables dan deploy ulang. URL HTTPS OPAC SLiMS lain dapat digunakan jika mendukung JSON-LD tanpa redirect; biarkan kosong untuk menonaktifkan SLiMS.
+4. Uji dengan *Laut Bercerita* karya Leila S. Chudori: [ISBN `9786024246945` di UNEJ](https://library.unej.ac.id/index.php?search=Search&JSONLD=true&isbn=9786024246945). Respons kecocokan berupa JSON dengan `@graph`, bukan halaman HTML. Satu ISBN dapat menunjuk ke lebih dari satu rekaman; periksa edisinya.
+5. Jika pindai ISBN tidak menemukan edisi yang benar, atau buku tidak memiliki ISBN, buka **Pindai buku → Input manual**. Ketik sebagian judul (minimal tiga karakter), klik **Cari judul di SLiMS**, dan gunakan **Berikutnya** untuk melihat halaman lain. Cocokkan penulis, penerbit, tahun dan ISBN sebelum memilih hasil. ISBN SLiMS yang kosong, tidak valid, atau ambigu tidak disalin. Pemilihan hasil hanya mengisi formulir; buku baru dicatat saat admin menekan **Simpan buku**.
 
-SLiMS dicoba selama maksimal dua detik. Bila ISBN tidak ditemukan atau OPAC tidak merespons, Scanlib tetap mencoba Open Library dan Google Books. Integrasi ini hanya membaca metadata judul dari OPAC; tidak mengimpor seluruh katalog dan tidak menyinkronkan eksemplar atau peminjaman.
+Pada pemindaian, SLiMS mendapat prioritas dua detik, bukan batas waktu dua detik. Open Library dan Google Books tetap menjadi cadangan; hasil ISBN yang cocok dari SLiMS masih dapat dipakai sampai ada hasil lain atau batas total 12 detik tercapai.
+
+Untuk pencarian judul baru, UNEJ tetap utama. Jika tidak merespons dalam tiga detik atau responsnya tidak valid, Scanlib mencoba [SLiMS Universitas Negeri Medan (UNIMED)](https://library.unimed.ac.id/) dalam batas total 12 detik. Hasil kosong yang valid tidak memicu cadangan. Sumber hasil ditampilkan, dan tombol halaman tetap memakai katalog yang sama. Jika memakai OPAC utama selain UNEJ, tidak ada cadangan kecuali `SLIMS_TITLE_FALLBACK_URL` disetel ke OPAC HTTPS yang mendukung JSON-LD tanpa redirect. Cadangan ini tidak mengubah alur ISBN.
+
+Integrasi ini tidak mengimpor seluruh katalog atau menyinkronkan eksemplar dan peminjaman.
+
+### Evaluasi 50 buku penerimaan
+
+Gunakan [lembar 50 buku](docs/uji-perangkat/evaluasi-50-buku.csv) untuk **50 buku fisik berikutnya yang benar-benar diterima**, termasuk yang ISBN-nya hilang atau keliru. Satu baris per buku. Catat ISBN pada buku jika ada, judul/edisi, dan apakah **edisi di tangan** ditemukan oleh Scanlib (`ya`, `tidak`, atau `ragu`; catat sumbernya). Jika belum cocok, Anda dapat membuka situs LONTAR UI secara terpisah dan memeriksa halaman detailnya. Hasil yang hanya mirip judulnya bukan kecocokan. Biarkan kolom LONTAR kosong jika tidak diperiksa.
+
+Setelah 50 baris terisi, hitung **jumlah edisi tepat yang tidak ditemukan Scanlib tetapi terkonfirmasi di LONTAR**: `COUNTIFS(D2:D51,"tidak",F2:F51,"ya")` pada lembar tersebut. Laporkan hasil dari 50 buku dan dari jumlah yang tidak ditemukan Scanlib (`COUNTIF(D2:D51,"tidak")`). Laporkan kasus ragu terpisah. Angka entri katalog mencakup tesis, jurnal, dan rekaman ganda; bukan jumlah buku ber-ISBN atau pengganti pengujian ini. Lembar awal tidak berisi hasil uji.
 
 ### Mengapa publishable key, bukan secret key?
 
@@ -171,6 +190,7 @@ Rekomendasi deployment adalah Vercel dan Supabase pada region terdekat. Terapkan
    NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_replace_me
    NEXT_PUBLIC_SITE_URL=https://scanlib-sooty.vercel.app
+   SLIMS_OPAC_URL=https://library.unej.ac.id/
    ```
 
    `.env.local` di komputer tidak otomatis dikirim oleh deployment berbasis Git. Mengubah `NEXT_PUBLIC_` memerlukan build/deployment baru karena nilainya dimasukkan saat build.

@@ -2,18 +2,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { GET as lookup } from "@/app/api/lookup/route";
+import { GET as slimsSearch } from "@/app/api/slims/search/route";
 import { GET as similar } from "@/app/api/similar-books/route";
 import { GET as barcode } from "@/app/api/barcode/route";
 import { GET as circulation } from "@/app/api/circulation/route";
 import { POST as pdf } from "@/app/api/labels/pdf/route";
 import { GET as callback } from "@/app/auth/callback/route";
-import { createInventoryAction, updateCopyAction, markLabelsPrintedAction, updateSettingsAction, addCategoryAction, addRackAction, toggleReferenceAction } from "@/app/actions/inventory";
+import { revalidatePath } from "next/cache";
+import { createInventoryAction, updateBookAction, deleteBookAction, deleteCopyAction, updateCopyAction, markLabelsPrintedAction, updateSettingsAction, addCategoryAction, addRackAction, toggleReferenceAction } from "@/app/actions/inventory";
 import { borrowCopyAction, returnCopyAction } from "@/app/actions/circulation";
 import { updateUserAccessAction } from "@/app/actions/accounts";
 import { loginAction } from "@/app/(auth)/login/actions";
 import { updatePassword } from "@/app/(app)/reset-password/actions";
 import { getCirculationCopy } from "@/lib/data/circulation";
-import { findLocalBookByIsbn } from "@/lib/data/inventory";
+import { findLocalBookByIsbn, findLocalBooksByIsbn } from "@/lib/data/inventory";
+import { searchSlimsByTitle } from "@/lib/books/slims";
 import { lookupExternalBook } from "@/lib/books/providers";
 import type { BookLookup, UserRole } from "@/lib/domain";
 
@@ -23,11 +26,12 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/env", () => ({ isDemoMode: () => false }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/data/inventory", () => ({
-  findLocalBookByIsbn: vi.fn(), findLocalCopyByCode: vi.fn(), findSimilarBooks: vi.fn(),
+  findLocalBookByIsbn: vi.fn(), findLocalBooksByIsbn: vi.fn(), findLocalCopyByCode: vi.fn(), findSimilarBooks: vi.fn(),
   getLabelsByIds: vi.fn(), getLibrarySettings: vi.fn(),
 }));
 vi.mock("@/lib/data/circulation", () => ({ getCirculationCopy: vi.fn() }));
 vi.mock("@/lib/books/providers", () => ({ lookupExternalBook: vi.fn() }));
+vi.mock("@/lib/books/slims", () => ({ searchSlimsByTitle: vi.fn() }));
 vi.mock("@/lib/labels/pdf", () => ({ createLabelPdf: vi.fn() }));
 vi.mock("@/lib/labels/barcode", () => ({ renderBarcodePng: vi.fn() }));
 
@@ -48,6 +52,7 @@ function session(role: UserRole | null, isActive = true) {
 }
 
 const inventoryApis = [
+  { name: "SLiMS title search", call: () => slimsSearch(new NextRequest("http://localhost/api/slims/search?title=Book")) },
   { name: "lookup", call: () => lookup(new NextRequest("http://localhost/api/lookup?code=9780306406157")) },
   { name: "similar", call: () => similar(new NextRequest("http://localhost/api/similar-books?title=Book")) },
   { name: "barcode", call: () => barcode(new NextRequest("http://localhost/api/barcode?value=UMU-26-0001")) },
@@ -56,6 +61,9 @@ const inventoryApis = [
 const adminActions = [
   { name: "create", call: () => createInventoryAction({}) },
   { name: "copy", call: () => updateCopyAction({}) },
+  { name: "edit book", call: () => updateBookAction({}) },
+  { name: "delete book", call: () => deleteBookAction({}) },
+  { name: "delete copy", call: () => deleteCopyAction({}) },
   { name: "labels", call: () => markLabelsPrintedAction({}) },
   { name: "settings", call: () => updateSettingsAction({}) },
   { name: "category", call: () => addCategoryAction({}) },
@@ -75,6 +83,8 @@ describe("direct API and Server Action access", () => {
       expect(response.headers.get("Cache-Control")).toContain("no-store");
       expect(findLocalBookByIsbn).not.toHaveBeenCalled();
       expect(lookupExternalBook).not.toHaveBeenCalled();
+      expect(searchSlimsByTitle).not.toHaveBeenCalled();
+      expect(findLocalBooksByIsbn).not.toHaveBeenCalled();
     }
   });
 
@@ -91,19 +101,97 @@ describe("direct API and Server Action access", () => {
     expect(lookupExternalBook).not.toHaveBeenCalled();
   });
 
-  it("accepts SLiMS metadata and passes the source to the inventory RPC", async () => {
+  it("does not treat an unavailable inventory database as a missing ISBN", async () => {
+    session("admin");
+    vi.mocked(findLocalBookByIsbn).mockRejectedValueOnce(new Error("offline"));
+    const response = await lookup(new NextRequest("http://localhost/api/lookup?code=0-306-40615-2"));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ isbn13: "9780306406157" });
+    expect(lookupExternalBook).not.toHaveBeenCalled();
+  });
+
+  const slimsCatalog = { id: "fallback", label: "SLiMS UNIMED (cadangan)" } as const;
+
+  it("validates title search before calling SLiMS and distinguishes errors from an empty page", async () => {
+    session("admin");
+    const request = (params: string) => new NextRequest(`http://localhost/api/slims/search?${params}`);
+    for (const params of ["title=x", "title=Fisika&page=-1", "title=Fisika&page=1.5", "title=Fisika&catalog=https%3A%2F%2Fexample.org"]) {
+      expect((await slimsSearch(request(params))).status).toBe(400);
+    }
+    expect(searchSlimsByTitle).not.toHaveBeenCalled();
+    vi.mocked(searchSlimsByTitle).mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(null).mockResolvedValueOnce({ items: [], page: 1, hasNext: false, catalog: slimsCatalog });
+    expect((await slimsSearch(request("title=Fisika"))).status).toBe(503);
+    expect((await slimsSearch(request("title=Fisika"))).status).toBe(503);
+    const empty = await slimsSearch(request("title=Fisika"));
+    expect(empty.status).toBe(200);
+    expect(await empty.json()).toMatchObject({ items: [] });
+    expect(findLocalBooksByIsbn).not.toHaveBeenCalled();
+  });
+
+  it("reuses local records on a SLiMS title page without dropping ISBN-less titles", async () => {
+    session("admin");
+    const remote: BookLookup = { kind: "book", source: "slims", isbn13: "9780306406157", title: "Remote title",
+      authors: [], publisher: null, publishYear: null, coverUrl: null, categoryId: null, localBookId: null };
+    const noIsbn = { ...remote, title: "Unnumbered title", isbn13: null };
+    const local: BookLookup = { ...remote, source: "local", localBookId: "existing", title: "Local title" };
+    vi.mocked(searchSlimsByTitle).mockResolvedValueOnce({ items: [remote, noIsbn], page: 2, hasNext: false, catalog: slimsCatalog });
+    vi.mocked(findLocalBooksByIsbn).mockResolvedValueOnce([local]);
+    const req = new NextRequest("http://localhost/api/slims/search?title=title&page=2&catalog=fallback");
+    const res = await slimsSearch(req);
+    expect(await res.json()).toEqual({ items: [local, noIsbn], page: 2, hasNext: false, catalog: slimsCatalog });
+    expect(res.headers.get("Cache-Control")).toContain("no-store");
+    expect(searchSlimsByTitle).toHaveBeenCalledWith("title", 2, req.signal, "fallback");
+    expect(findLocalBooksByIsbn).toHaveBeenCalledWith([remote.isbn13]);
+  });
+
+  it.each(["9780306406157", null])("passes SLiMS metadata to the inventory RPC (ISBN: %s)", async (isbn13) => {
     const client = session("admin");
     client.rpc.mockResolvedValueOnce({ error: null, data: [{ book_id: "book", copy_id: "copy", copy_code: "UMU-26-0001" }] });
     const result = await createInventoryAction({
-      existingBookId: null, isbn13: "9780306406157", title: "SLiMS title", author: null,
+      existingBookId: null, isbn13, title: "SLiMS title", author: null,
       publisher: null, publishYear: null, coverUrl: "https://library.example.org/slims/images/docs/book.jpg",
       categoryId: "40000000-0000-4000-8000-000000000001", rackLocationId: "40000000-0000-4000-8000-000000000002",
       condition: "baik", quantity: 1, isManualEntry: false, metadataSource: "slims",
     });
     expect(result).toMatchObject({ ok: true });
     expect(client.rpc).toHaveBeenCalledWith("create_book_with_copies", expect.objectContaining({
-      p_metadata_source: "slims", p_is_manual_entry: false,
+      p_metadata_source: "slims", p_is_manual_entry: false, p_isbn_13: isbn13,
     }));
+  });
+
+  it("normalizes edited ISBNs and sends only editable metadata for the intended book", async () => {
+    const client = session("admin");
+    const input = {
+      bookId: "40000000-0000-4000-8000-000000000001", categoryId: "40000000-0000-4000-8000-000000000002",
+      title: "  Reviewed edition  ", isbn13: "0-306-40615-2", author: null, publisher: null, publishYear: 2017,
+    };
+    for (const invalid of [{ title: "  " }, { isbn13: "9780306406158" }, { publishYear: 99 }, { bookId: "bad" }]) {
+      expect(await updateBookAction({ ...input, ...invalid })).toMatchObject({ ok: false });
+    }
+    expect(client.rpc).not.toHaveBeenCalled();
+    expect(await updateBookAction({ ...input, metadataSource: "google_books", copyCode: "irrelevant" })).toMatchObject({ ok: true });
+    expect(client.rpc).toHaveBeenCalledWith("update_book_metadata", {
+      p_book_id: input.bookId, p_category_id: input.categoryId, p_title: "Reviewed edition", p_isbn_13: "9780306406157",
+      p_author: null, p_publisher: null, p_publish_year: 2017,
+    });
+    for (const path of [`/catalog/${input.bookId}`, "/catalog", "/opac", "/labels", "/circulation"]) expect(revalidatePath).toHaveBeenCalledWith(path);
+  });
+
+  it("targets one copy, surfaces deletion refusals and redirects only after deleting an empty title", async () => {
+    const client = session("admin");
+    const bookId = "40000000-0000-4000-8000-000000000001", copyId = "40000000-0000-4000-8000-000000000002";
+    expect(await deleteCopyAction({ bookId })).toMatchObject({ ok: false });
+    expect(await deleteBookAction({ bookId: "invalid" })).toMatchObject({ ok: false });
+    expect(client.rpc).not.toHaveBeenCalled();
+    client.rpc.mockResolvedValueOnce({ error: { message: "Judul masih memiliki eksemplar." } });
+    expect(await deleteBookAction({ bookId })).toEqual({ ok: false, message: "Judul masih memiliki eksemplar." });
+    expect(revalidatePath).not.toHaveBeenCalled();
+    expect(await deleteCopyAction({ bookId, copyId })).toMatchObject({ ok: true });
+    expect(client.rpc).toHaveBeenCalledWith("delete_book_copy", { p_book_id: bookId, p_copy_id: copyId });
+    expect(revalidatePath).toHaveBeenCalledWith(`/catalog/${bookId}`);
+    await expect(deleteBookAction({ bookId })).rejects.toThrow("redirect:/catalog?deleted=book");
+    expect(client.rpc).toHaveBeenLastCalledWith("delete_empty_book", { p_book_id: bookId });
   });
 
   it("circulation returns 403 for member and only looks up copies for admin/staff", async () => {

@@ -25,7 +25,13 @@ export default async function ScanPage({ searchParams }: PageProps<"/scan">) {
           </p>
         </div>
       </header>
-      <ScanWorkbench key={params.entry === "manual" ? "manual" : "scan"} initialManual={params.entry === "manual"} categories={categories} racks={racks} />
+      <ScanWorkbench
+        key={params.entry === "manual" ? "manual" : "scan"}
+        initialManual={params.entry === "manual"}
+        slimsEnabled={Boolean(process.env.SLIMS_OPAC_URL?.trim())}
+        categories={categories}
+        racks={racks}
+      />
     </div>
   );
 }

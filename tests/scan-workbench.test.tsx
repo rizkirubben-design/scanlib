@@ -13,8 +13,9 @@ const references = { categories: [{ id: "category", code: "UMU", name: "Umum", i
 const scanField = () => screen.getByLabelText("ISBN atau kode eksemplar");
 const enterCode = (value: string) => fireEvent.change(scanField(), { target: { value } });
 const respond = (body: unknown, status = 200) => Response.json(body, { status });
+const catalog = { id: "primary", label: "SLiMS UNEJ" };
 
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
 
 describe("inventory intake", () => {
   it.each([false, true])("looks up a complete USB ISBN once (Enter suffix: %s)", async (enter) => {
@@ -50,6 +51,143 @@ describe("inventory intake", () => {
       isbn13: isbn, metadataSource: "slims", coverUrl, isManualEntry: false,
     }));
     await screen.findByAltText("QR code UMU-26-0001");
+  });
+
+  it("offers SLiMS without linking the intake draft to LONTAR", () => {
+    vi.useFakeTimers();
+    render(<ScanWorkbench {...references} initialManual slimsEnabled />);
+    fireEvent.change(screen.getByLabelText(/Judul .*wajib/), { target: { value: "Kota & laut" } });
+    const lontarLink = () => screen.queryByRole("link", { name: /lontar/i });
+    expect(lontarLink()).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/ISBN-13 .*opsional/), { target: { value: isbn } });
+    expect(lontarLink()).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cari judul di SLiMS" })).toBeEnabled();
+  });
+
+  it("finds ISBN-less SLiMS titles on a later page and saves only the selected edition", async () => {
+    const candidate = { ...book, source: "slims", isbn13: null, title: "Arsip kota", publisher: "Pustaka", publishYear: 1985 };
+    const fallback = { id: "fallback", label: "SLiMS UNIMED (cadangan)" };
+    const pages = [
+      { items: [{ ...candidate, title: "Arsip sekolah" }], page: 1, hasNext: true, catalog: fallback },
+      { items: [candidate], page: 2, hasNext: false, catalog: fallback },
+    ];
+    const localEdition = { book_id: "earlier", title: "Arsip kota edisi pertama", author: "D. Putra", copy_count: 1, category_id: "category", isbn_13: null };
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      const { pathname, searchParams } = new URL(String(url), "http://localhost");
+      if (pathname === "/api/similar-books") {
+        return respond({ items: searchParams.get("title") === candidate.title ? [localEdition] : [] });
+      }
+      return respond(pages[Number(searchParams.get("page")) - 1]);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    vi.mocked(createInventoryAction).mockResolvedValueOnce({ ok: true, data: { bookId: "one", copies: [] } });
+    render(<ScanWorkbench {...references} initialManual slimsEnabled />);
+    const title = screen.getByLabelText(/Judul .*wajib/);
+    const search = () => screen.getByRole("button", { name: "Cari judul di SLiMS" });
+    expect(search()).toBeDisabled();
+    fireEvent.change(title, { target: { value: "Arsip" } });
+    fireEvent.change(screen.getByLabelText(/ISBN-13 .*opsional/), { target: { value: "9780306406158" } });
+    fireEvent.change(screen.getByLabelText("Jumlah kopi"), { target: { value: "2" } });
+    fireEvent.click(search());
+    expect(await screen.findByRole("button", { name: /Arsip sekolah/ })).toBeInTheDocument();
+    expect(screen.getByText(/Hasil dari SLiMS UNIMED/)).toBeVisible();
+    expect(title).toHaveValue("Arsip");
+    fireEvent.click(screen.getByRole("button", { name: "Berikutnya" }));
+    expect(await screen.findByRole("button", { name: /Arsip kota/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sebelumnya" }));
+    expect(await screen.findByRole("button", { name: /Arsip sekolah/ })).toBeInTheDocument();
+    expect(fetcher).toHaveBeenCalledWith("/api/slims/search?title=Arsip&page=2&catalog=fallback", expect.anything());
+    expect(fetcher).toHaveBeenCalledWith("/api/slims/search?title=Arsip&page=1&catalog=fallback", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "Berikutnya" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Arsip kota/ }));
+    expect(title).toHaveValue(candidate.title);
+    expect(screen.getByLabelText(/ISBN-13 .*opsional/)).toHaveValue("");
+    expect(await screen.findByRole("button", { name: /Arsip kota edisi pertama.*1 kopi/ })).toBeVisible();
+    expect(createInventoryAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Simpan buku" }));
+    expect(createInventoryAction).toHaveBeenCalledWith(expect.objectContaining({
+      existingBookId: null, title: candidate.title, author: "D. Putra", publisher: candidate.publisher, publishYear: candidate.publishYear,
+      metadataSource: "slims", isbn13: null, isManualEntry: false, quantity: 2,
+    }));
+    await screen.findByText("Eksemplar siap dilabeli");
+  });
+
+  it("keeps local duplicate suggestions when the selected ISBN-less title is the exact search text", async () => {
+    const title = "Arsip kota";
+    const local = { book_id: "existing", title, author: "D. Putra", isbn_13: null, copy_count: 2, category_id: "category" };
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url) => String(url).startsWith("/api/similar-books?")
+      ? respond({ items: [local] })
+      : respond({ page: 1, hasNext: false, catalog, items: [{ ...book, source: "slims", isbn13: null, title }] })));
+    render(<ScanWorkbench {...references} initialManual slimsEnabled />);
+    fireEvent.change(screen.getByLabelText(/Judul .*wajib/), { target: { value: title } });
+    await screen.findByRole("button", { name: /Arsip kota.*2 kopi/ });
+    fireEvent.click(screen.getByRole("button", { name: "Cari judul di SLiMS" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Arsip kota.*Tanpa ISBN terverifikasi/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Arsip kota.*2 kopi/ }));
+    expect(screen.getByText("Judul sudah terdaftar")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Tambah eksemplar" })).toBeVisible();
+    expect(createInventoryAction).not.toHaveBeenCalled();
+  });
+
+  it("requires an explicit choice and never replaces a scanned ISBN with another edition's ISBN", async () => {
+    const candidate = { ...book, source: "slims", isbn13: null, title: "Fisika klasik" };
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      if (String(url).startsWith("/api/lookup?")) return respond({ isbn13: isbn }, 404);
+      if (String(url).startsWith("/api/similar-books?")) return respond({ items: [] });
+      return respond({ page: 1, hasNext: false, catalog, items: [
+        { ...candidate, title: "Edisi lain", isbn13: "9780140327243" }, candidate,
+      ] });
+    }));
+    render(<ScanWorkbench {...references} slimsEnabled />);
+    enterCode(isbn);
+    fireEvent.submit(scanField().closest("form")!);
+    const title = await screen.findByLabelText(/Judul .*wajib/);
+    fireEvent.change(title, { target: { value: "Fisika" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cari judul di SLiMS" }));
+    expect(await screen.findByRole("button", { name: /Edisi lain/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /Fisika klasik/ }));
+    expect(title).toHaveValue(candidate.title);
+    expect(screen.getByLabelText(/ISBN-13 .*opsional/)).toHaveValue(isbn);
+    expect(createInventoryAction).not.toHaveBeenCalled();
+  });
+
+  it("can select the edition in hand after an ISBN hit without clearing the intake draft", async () => {
+    const original = { ...book, source: "slims", publishYear: 2017 };
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (input) => String(input).startsWith("/api/lookup?")
+      ? respond(original) : respond({ page: 1, hasNext: false, catalog, items: [original, { ...original, publishYear: 2025 }] })));
+    render(<ScanWorkbench {...references} slimsEnabled />);
+    enterCode(isbn);
+    fireEvent.submit(scanField().closest("form")!);
+    expect(await screen.findByLabelText(/Tahun terbit .*opsional/)).toHaveValue(2017);
+    fireEvent.change(screen.getByLabelText("Jumlah kopi"), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cari judul di SLiMS" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Fisika.*2025/ }));
+    expect(screen.getByLabelText(/Tahun terbit .*opsional/)).toHaveValue(2025);
+    expect(screen.getByLabelText(/ISBN-13 .*opsional/)).toHaveValue(isbn);
+    expect(screen.getByLabelText("Jumlah kopi")).toHaveValue(2);
+    expect(createInventoryAction).not.toHaveBeenCalled();
+  });
+
+  it("ignores stale title pages after editing and keeps the draft on an OPAC failure", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      if (String(url).startsWith("/api/similar-books?")) return respond({ items: [] });
+      return String(url).includes("Lama") ? pending.promise : respond({}, 503);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    render(<ScanWorkbench {...references} initialManual slimsEnabled />);
+    const title = screen.getByLabelText(/Judul .*wajib/);
+    const search = () => fireEvent.click(screen.getByRole("button", { name: "Cari judul di SLiMS" }));
+    fireEvent.change(title, { target: { value: "Lama" } });
+    search();
+    const signal = fetcher.mock.calls[0][1]?.signal;
+    fireEvent.change(title, { target: { value: "Baru" } });
+    expect(signal?.aborted).toBe(true);
+    search();
+    await screen.findByText(/Pencarian SLiMS gagal/);
+    await act(async () => pending.resolve(respond({ items: [book], page: 1, hasNext: false, catalog })));
+    expect(screen.queryByRole("button", { name: /Fisika/ })).not.toBeInTheDocument();
+    expect(title).toHaveValue("Baru");
   });
 
   it("reuses the SLiMS cover when the ISBN is already in the local catalog", async () => {

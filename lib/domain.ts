@@ -42,12 +42,21 @@ export type BookLookup = {
   metadataSource?: MetadataSource; // Original provider of an existing local title.
   localBookId: string | null;
   categoryId: string | null;
-  isbn13: string;
+  isbn13: string | null;
   title: string;
   authors: string[];
   publisher: string | null;
   publishYear: number | null;
   coverUrl: string | null;
+};
+
+export type SlimsTitleCatalog = "primary" | "fallback";
+
+export type SlimsTitlePage = {
+  items: BookLookup[];
+  page: number;
+  hasNext: boolean;
+  catalog: { id: SlimsTitleCatalog; label: string };
 };
 
 export type CopyLookup = {
@@ -85,6 +94,7 @@ export type BookCopy = {
   rackCode: string;
   condition: BookCondition;
   status: CopyStatus;
+  hasLoanHistory: boolean;
   isLabelPrinted: boolean;
   labelPrintCount: number;
   createdAt: string;

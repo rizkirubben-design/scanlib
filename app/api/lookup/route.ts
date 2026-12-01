@@ -48,15 +48,12 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const localBook = await findLocalBookByIsbn(isbn.isbn13);
-  if (localBook) {
-    return NextResponse.json(localBook, {
-      headers: { "Cache-Control": "no-store" },
-    });
-  }
-
   let externalBook;
   try {
+    const localBook = await findLocalBookByIsbn(isbn.isbn13);
+    if (localBook) {
+      return NextResponse.json(localBook, { headers: { "Cache-Control": "no-store" } });
+    }
     externalBook = await lookupExternalBook(isbn.isbn13, request.signal);
   } catch {
     return NextResponse.json({
