@@ -8,6 +8,10 @@ test("admin sees inventory, labels and role management", async ({ page, context 
   await previewRole(context, "admin");
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Akun dan peran" })).toBeVisible();
+  const addAccount = page.getByRole("form", { name: "Tambah akun" });
+  await expect(addAccount.getByLabel("Email akun")).toBeVisible();
+  await expect(addAccount.getByRole("button", { name: "Tambah akun" })).toBeDisabled();
+  await expect(addAccount.getByRole("status")).toHaveText("Mode pratinjau tidak dapat menambahkan akun.");
   await expect(page.getByRole("definition").filter({ hasText: "Melayani peminjaman" })).toBeVisible();
   await page.goto("/scan");
   await expect(page.getByRole("textbox", { name: "ISBN atau kode eksemplar" })).toBeVisible();

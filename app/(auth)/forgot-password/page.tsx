@@ -15,7 +15,7 @@ export default function ForgotPasswordPage() {
         </div>
         <div className="login-panel__copy">
           <h1 id="reset-title">Pulihkan kata sandi</h1>
-          <p>Masukkan email akun petugas untuk menerima tautan yang aman.</p>
+          <p>Masukkan email akun Anda untuk menerima tautan pemulihan.</p>
         </div>
         <ResetRequestForm />
         <Link className="button button--quiet" href="/login">Kembali ke halaman masuk</Link>

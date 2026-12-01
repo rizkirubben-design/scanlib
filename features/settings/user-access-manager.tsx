@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { AddAccountForm } from "./add-account-form";
 import { updateUserAccessAction } from "@/app/actions/accounts";
 import { ROLE_DESCRIPTIONS, ROLE_LABELS, USER_ROLES, isUserRole } from "@/lib/permissions";
 import type { UserAccount } from "@/lib/domain";
@@ -60,20 +61,29 @@ function AccountAccessForm({ account, currentUserId }: { account: UserAccount; c
   );
 }
 
-export function UserAccessManager({ accounts, currentUserId }: { accounts: UserAccount[]; currentUserId: string }) {
+export function UserAccessManager({
+  accounts,
+  currentUserId,
+  accountCreationDisabledReason,
+}: {
+  accounts: UserAccount[];
+  currentUserId: string;
+  accountCreationDisabledReason: string | null;
+}) {
   return (
     <section className="reference-section" aria-labelledby="user-access-title">
       <div className="reference-section__heading">
         <div>
           <h2 id="user-access-title">Akun dan peran</h2>
-          <p>Undang akun melalui Supabase Auth. Akun baru menjadi anggota; hanya admin yang dapat memberikan akses petugas.</p>
+          <p>Tambahkan akun baru dan kelola peran serta status akun yang sudah ada.</p>
         </div>
       </div>
+      <AddAccountForm disabledReason={accountCreationDisabledReason} />
       <dl className="role-descriptions">
         {USER_ROLES.map((role) => <div key={role}><dt>{ROLE_LABELS[role]}</dt><dd>{ROLE_DESCRIPTIONS[role]}</dd></div>)}
       </dl>
       {accounts.length === 0 ? (
-        <p className="inline-notice">Belum ada akun yang dapat dikelola. Hubungkan Supabase dan undang pengguna terlebih dahulu.</p>
+        <p className="inline-notice">Belum ada akun yang dapat dikelola.</p>
       ) : accounts.map((account) => (
         <AccountAccessForm key={`${account.id}:${account.role}:${account.isActive}`} account={account} currentUserId={currentUserId} />
       ))}

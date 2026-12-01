@@ -11,7 +11,8 @@ import { GET as callback } from "@/app/auth/callback/route";
 import { revalidatePath } from "next/cache";
 import { createInventoryAction, updateBookAction, deleteBookAction, deleteCopyAction, updateCopyAction, markLabelsPrintedAction, updateSettingsAction, addCategoryAction, addRackAction, toggleReferenceAction } from "@/app/actions/inventory";
 import { borrowCopyAction, returnCopyAction } from "@/app/actions/circulation";
-import { updateUserAccessAction } from "@/app/actions/accounts";
+import { createAccountAction, updateUserAccessAction } from "@/app/actions/accounts";
+import { createAuthAdminClient } from "@/lib/supabase/admin";
 import { loginAction } from "@/app/(auth)/login/actions";
 import { updatePassword } from "@/app/(app)/reset-password/actions";
 import { getCirculationCopy } from "@/lib/data/circulation";
@@ -25,6 +26,7 @@ vi.mock("next/navigation", () => ({ redirect: vi.fn((path: string) => { throw ne
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/env", () => ({ isDemoMode: () => false }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
+vi.mock("@/lib/supabase/admin", () => ({ createAuthAdminClient: vi.fn() }));
 vi.mock("@/lib/data/inventory", () => ({
   findLocalBookByIsbn: vi.fn(), findLocalBooksByIsbn: vi.fn(), findLocalCopyByCode: vi.fn(), findSimilarBooks: vi.fn(),
   getLabelsByIds: vi.fn(), getLibrarySettings: vi.fn(),
@@ -219,6 +221,25 @@ describe("direct API and Server Action access", () => {
     await expect(borrowCopyAction({ copyCode: "UMU-26-0001", borrowerName: "Reader", borrowerContact: "reader@example.com" })).rejects.toThrow("redirect:/opac?access=denied");
     await expect(returnCopyAction({ loanId: "40000000-0000-4000-8000-000000000001" })).rejects.toThrow("redirect:/opac?access=denied");
     expect(client.rpc).not.toHaveBeenCalled();
+  });
+
+  it("only lets active admins provision accounts, even with a valid payload", async () => {
+    const form = new FormData();
+    form.set("fullName", "New Member");
+    form.set("email", "member@example.com");
+    form.set("password", "local-pass123");
+    form.set("confirmation", "local-pass123");
+    for (const [role, isActive, redirect] of [
+      ["staff", true, "/circulation?access=denied"],
+      ["member", true, "/opac?access=denied"],
+      [null, true, "/login"],
+      ["admin", false, "/login"],
+    ] as const) {
+      session(role, isActive);
+      await expect(createAccountAction(form)).rejects.toThrow(`redirect:${redirect}`);
+    }
+    expect(createAuthAdminClient).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 
   it("admin role updates validate input, reject self-lockout and use the checked RPC", async () => {

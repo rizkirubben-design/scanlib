@@ -19,7 +19,7 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
     <form className="login-form" action={action} noValidate>
       <input type="hidden" name="next" value={nextPath} />
       <div className="field">
-        <label htmlFor="email">Email petugas</label>
+        <label htmlFor="email">Email akun</label>
         <input
           id="email"
           name="email"
@@ -34,7 +34,7 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
           id="email-help"
           className={`field__help${state.errors?.email ? " field__help--error" : ""}`}
         >
-          {state.errors?.email?.[0] ?? "Gunakan akun yang diundang oleh admin."}
+          {state.errors?.email?.[0] ?? "Gunakan akun yang disiapkan oleh admin."}
         </p>
       </div>
       <div className="field">

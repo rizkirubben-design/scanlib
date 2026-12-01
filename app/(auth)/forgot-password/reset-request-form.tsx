@@ -21,7 +21,7 @@ export function ResetRequestForm() {
   return (
     <form className="login-form" action={action}>
       <div className="field">
-        <label htmlFor="reset-email">Email petugas</label>
+        <label htmlFor="reset-email">Email akun</label>
         <input
           id="reset-email"
           name="email"

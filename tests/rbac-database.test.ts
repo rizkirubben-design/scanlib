@@ -43,7 +43,7 @@ beforeAll(async () => {
     await database.query("update public.profiles set role = 'admin' where id = $1", [ids.admin]);
   });
   // Metadata must not be able to grant roles or disable the default profile.
-  await db.query("insert into auth.users(id, email, raw_user_meta_data) values ($1, 'member@example.com', '{\"role\":\"admin\",\"is_active\":false}'::jsonb), ($2, 'inactive@example.com', '{}'::jsonb), ($3, 'second@example.com', '{}'::jsonb)", [ids.member, ids.inactive, ids.secondAdmin]);
+  await db.query("insert into auth.users(id, email, raw_user_meta_data) values ($1, 'member@example.com', '{\"full_name\":\"New Member\",\"role\":\"admin\",\"is_active\":false}'::jsonb), ($2, 'inactive@example.com', '{}'::jsonb), ($3, 'second@example.com', '{}'::jsonb)", [ids.member, ids.inactive, ids.secondAdmin]);
   await db.query("update public.profiles set role = 'admin', is_active = false where id = $1", [ids.inactive]);
   const created = await createBook(ids.admin);
   ({ book_id: bookId, copy_id: copyId, copy_code: copyCode } = created.rows[0]);
@@ -55,10 +55,10 @@ afterAll(async () => { await db?.close(); });
 
 describe("three-role database authorization", () => {
   it("preserves existing staff/admin and defaults new users to member regardless of Auth metadata", async () => {
-    const rows = await db.query<{ id: string; role: string; is_active: boolean }>("select id, role, is_active from public.profiles");
+    const rows = await db.query<{ id: string; full_name: string; role: string; is_active: boolean }>("select id, full_name, role, is_active from public.profiles");
     expect(rows.rows.find((row) => row.id === ids.admin)?.role).toBe("admin");
     expect(rows.rows.find((row) => row.id === ids.staff)?.role).toBe("staff");
-    expect(rows.rows.find((row) => row.id === ids.member)).toMatchObject({ role: "member", is_active: true });
+    expect(rows.rows.find((row) => row.id === ids.member)).toMatchObject({ full_name: "New Member", role: "member", is_active: true });
   });
 
   it.each([ids.staff, ids.member, ids.inactive, ids.missing])("denies inventory RPCs for non-admin %s", async (id) => {

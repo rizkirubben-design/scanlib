@@ -60,8 +60,7 @@ Kamera browser memerlukan `localhost` atau HTTPS. Untuk melihat empty state tanp
 1. Nonaktifkan public sign-up di Supabase Auth.
 2. Atur Site URL sesuai `NEXT_PUBLIC_SITE_URL`.
 3. Tambahkan `https://domain-anda/auth/callback` pada Redirect URLs.
-4. Undang pengguna melalui Auth Users di Supabase Dashboard. Akun baru mendapat peran `member`; metadata Auth tidak dapat memberikan akses petugas.
-5. Jadikan akun pertama sebagai admin melalui SQL Editor:
+4. Buat atau undang akun admin pertama melalui Auth Users di Supabase Dashboard. Jadikan akun tersebut admin melalui SQL Editor:
 
 ```sql
 update public.profiles
@@ -71,7 +70,13 @@ where id = (
 );
 ```
 
-Trigger migrasi otomatis membuat baris `profiles` untuk setiap pengguna baru. Aplikasi tidak memakai service-role key saat runtime. Setelah bootstrap admin pertama, kelola peran dan status aktif melalui bagian **Akun dan peran** di `/settings`.
+Trigger migrasi otomatis membuat baris `profiles` untuk setiap pengguna baru dengan peran `member`; metadata Auth tidak dapat memberikan akses petugas.
+
+### Menambah akun dari Pengaturan
+
+1. Ambil secret key `sb_secret_...` dari proyek Supabase yang sama. Setel `SUPABASE_SECRET_KEY` di server (misalnya di `.env.local` atau di environment deployment), lalu mulai ulang server atau deploy ulang. Jangan gunakan awalan `NEXT_PUBLIC_`. Tanpa key ini, penambahan akun dari aplikasi dinonaktifkan, tetapi pengelolaan peran dan status tetap tersedia.
+2. Masuk sebagai admin dan buka **Pengaturan → Akun dan peran → Tambah akun**. Masukkan nama lengkap, alamat email yang kepemilikannya sudah diverifikasi, dan kata sandi awal. Aplikasi mengonfirmasi email saat membuat akun dan tidak mengirim undangan otomatis.
+3. Akun langsung muncul sebagai **Anggota**. Jika diperlukan, gunakan **Simpan akses** pada akun tersebut untuk mengubah peran. Bagikan kata sandi awal melalui saluran aman; pengguna dapat menggantinya melalui **Lupa kata sandi?** setelah pemulihan email dikonfigurasi.
 
 ## RBAC: tiga peran sesuai persona PRD
 
@@ -112,6 +117,7 @@ Untuk preview RBAC lokal/E2E, cookie `scanlib-demo-role` dapat berisi `admin`, `
 | `NEXT_PUBLIC_SUPABASE_URL` | Ya | URL proyek Supabase |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Ya | Publishable key yang tunduk pada RLS |
 | `NEXT_PUBLIC_SITE_URL` | Ya | URL aplikasi dan callback pemulihan kata sandi |
+| `SUPABASE_SECRET_KEY` | Hanya untuk tambah akun | Key `sb_secret_...`, hanya di server; dipakai untuk membuat akun melalui Supabase Auth Admin |
 | `SLIMS_OPAC_URL` | Tidak | URL OPAC publik SLiMS untuk pencarian ISBN dan judul; hanya dibaca di server |
 | `SLIMS_TITLE_FALLBACK_URL` | Tidak | URL OPAC cadangan khusus judul; default UNIMED jika katalog utama UNEJ. Setel kosong untuk menonaktifkan cadangan. |
 | `GOOGLE_BOOKS_API_KEY` | Tidak | Kuota fallback Google Books yang lebih stabil |
@@ -143,7 +149,7 @@ Setelah 50 baris terisi, hitung **jumlah edisi tepat yang tidak ditemukan Scanli
 
 - **Publishable key (`sb_publishable_...`)** mengidentifikasi aplikasi, bukan memberikan hak admin. Tanpa sesi, permintaan memakai role database `anon`; dengan JWT pengguna yang valid, permintaan memakai `authenticated`. Grants, RLS, dan pemeriksaan izin RPC tetap membatasi akses. Peran bisnis `admin`/`staff`/`member` berasal dari `profiles`, bukan dari API key.
 - **Secret key (`sb_secret_...`)** memberikan akses backend dengan role `service_role` yang melewati RLS. Key ini hanya untuk proses administratif tepercaya yang memiliki otorisasi sendiri, bukan untuk browser atau client SSR yang berjalan atas nama pengguna. Key legacy `service_role` juga tidak boleh dipakai di variabel publik.
-- Aplikasi ini tidak memerlukan secret key saat runtime. `next.config.ts` menolak key selain `sb_publishable_...` sebelum kompilasi agar key berprivilege tidak ikut dibundel. `lib/env.ts` juga menolak format key lain.
+- Hanya fitur **Tambah akun** yang menggunakan secret key, melalui client Auth Admin terpisah di server setelah izin admin diverifikasi. `next.config.ts` dan `lib/env.ts` tetap menolak key selain `sb_publishable_...` untuk konfigurasi publik.
 - Publishable key aman diekspos **karena izin database dan RLS dikonfigurasi dengan benar**, bukan karena key disembunyikan. Jangan menonaktifkan RLS untuk mengatasi masalah koneksi.
 - Jika secret/service-role key pernah dimasukkan ke `NEXT_PUBLIC_`, repository, atau bundle yang dideploy, **rotasi/revoke key tersebut di Supabase**; mengganti variabel lalu redeploy saja tidak mencabut key yang sudah bocor.
 
@@ -193,7 +199,7 @@ Rekomendasi deployment adalah Vercel dan Supabase pada region terdekat. Terapkan
    SLIMS_OPAC_URL=https://library.unej.ac.id/
    ```
 
-   `.env.local` di komputer tidak otomatis dikirim oleh deployment berbasis Git. Mengubah `NEXT_PUBLIC_` memerlukan build/deployment baru karena nilainya dimasukkan saat build.
+   `.env.local` di komputer tidak otomatis dikirim oleh deployment berbasis Git. Mengubah `NEXT_PUBLIC_` memerlukan build/deployment baru karena nilainya dimasukkan saat build. Tambahkan `SUPABASE_SECRET_KEY` sebagai variabel sensitif di environment tepercaya jika ingin mengaktifkan **Tambah akun**.
 4. Di Supabase Auth URL Configuration, atur Site URL ke URL produksi dan izinkan `https://scanlib-sooty.vercel.app/auth/callback` sebagai Redirect URL. Terapkan seluruh migrasi dan siapkan akun admin sesuai bagian Supabase Auth di atas. Site URL dipakai untuk tautan Auth/pemulihan kata sandi, bukan untuk mengganti routing `/` aplikasi.
 5. Setelah push ke `main`, periksa deployment baru di Vercel: commit SHA harus sesuai `git rev-parse HEAD`, build harus sukses, dan deployment harus menjadi **Production** untuk domain tersebut. Redeploy commit starter yang sama tetap menghasilkan halaman starter; pastikan sumbernya sudah berubah terlebih dahulu.
 
