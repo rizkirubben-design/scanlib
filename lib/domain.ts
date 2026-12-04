@@ -4,7 +4,7 @@ export type BookCondition = "baik" | "rusak_ringan" | "rusak_berat";
 export type CopyStatus = "tersedia" | "dipinjam" | "hilang";
 export type LabelFormat = "qr" | "code128";
 export type LabelLayout = "a4_grid" | "thermal_50x30";
-export type MetadataSource = "manual" | "slims" | "open_library" | "google_books";
+export type MetadataSource = "manual" | "slims" | "sibi" | "open_library" | "google_books";
 
 export type AppUser = {
   id: string;
@@ -50,14 +50,22 @@ export type BookLookup = {
   coverUrl: string | null;
 };
 
-export type SlimsTitleCatalog = "primary" | "fallback";
+export type TitleCatalogId = "primary" | `fallback-${string}` | "sibi-nonteks" | "sibi-sd";
 
-export type SlimsTitlePage = {
+export function isTitleCatalogId(value: string): value is TitleCatalogId {
+  return value === "primary" || value === "sibi-nonteks" || value === "sibi-sd" || /^fallback-[a-f0-9]{16}$/.test(value);
+}
+
+export type TitleCatalogOption = { id: TitleCatalogId; label: string };
+
+export type TitleSearchPage = {
   items: BookLookup[];
   page: number;
   hasNext: boolean;
-  catalog: { id: SlimsTitleCatalog; label: string };
+  catalog: TitleCatalogOption;
 };
+
+export type TitleSearchResult = TitleSearchPage & { catalogs: TitleCatalogOption[] };
 
 export type CopyLookup = {
   kind: "copy";

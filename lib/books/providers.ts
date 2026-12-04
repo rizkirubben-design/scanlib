@@ -4,7 +4,8 @@ import { getGoogleBooksApiKey } from "@/lib/env";
 import type { BookLookup } from "@/lib/domain";
 import { normalizeIsbn } from "@/lib/isbn";
 import { EXTERNAL_DEADLINE_MS, parseYear } from "./metadata";
-import { lookupSlimsBook } from "./slims";
+import { lookupSibiBook } from "./sibi-isbn";
+import { lookupSlimsBook, lookupSlimsFallbackBooks } from "./slims";
 
 const SLIMS_HEAD_START_MS = 2_000;
 const GOOGLE_FALLBACK_DELAY_MS = 2_500;
@@ -129,6 +130,10 @@ function listed(book: BookLookup | null) {
 }
 
 export async function lookupExternalBook(isbn13: string, requestSignal?: AbortSignal) {
+  requestSignal?.throwIfAborted();
+  const sibi = lookupSibiBook(isbn13);
+  if (sibi) return sibi;
+
   const controller = new AbortController();
   const signal = requestSignal ? AbortSignal.any([requestSignal, controller.signal]) : controller.signal;
   const openLibraryUrl = new URL("https://openlibrary.org/api/books");
@@ -147,11 +152,11 @@ export async function lookupExternalBook(isbn13: string, requestSignal?: AbortSi
 
   const startedAt = Date.now();
   const deadline = setTimeout(() => controller.abort(), EXTERNAL_DEADLINE_MS);
-  async function primary() {
+  async function lookupOpenLibrary() {
     const data = await fetchJson<OpenLibraryResponse>(openLibraryUrl, signal);
     return listed(mapOpenLibraryBook(isbn13, data));
   }
-  async function secondary() {
+  async function lookupGoogleBooks() {
     signal.throwIfAborted();
     const data = await fetchJson<GoogleBooksResponse>(googleUrl, signal);
     return listed(mapGoogleBook(isbn13, data));
@@ -162,12 +167,14 @@ export async function lookupExternalBook(isbn13: string, requestSignal?: AbortSi
     if (first) return first;
     signal.throwIfAborted();
 
-    const openLibrary = primary();
+    // Race the configured backups without dropping a slow primary hit.
+    const backups = lookupSlimsFallbackBooks(isbn13, signal).map((search) => search.then(listed));
+    const searches = [slims, ...backups, lookupOpenLibrary()];
     const remaining = Math.max(0, GOOGLE_FALLBACK_DELAY_MS - (Date.now() - startedAt));
-    const next = await duringHeadStart(Promise.any([slims, openLibrary]), remaining);
+    const next = await duringHeadStart(Promise.any(searches), remaining);
     if (next) return next;
     signal.throwIfAborted();
-    return await Promise.any([slims, openLibrary, secondary()]);
+    return await Promise.any([...searches, lookupGoogleBooks()]);
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof AggregateError && error.errors.every((reason) => reason === NOT_LISTED)) return null;

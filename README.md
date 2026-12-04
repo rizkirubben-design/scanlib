@@ -27,9 +27,9 @@ Sistem inventaris dan sirkulasi perpustakaan berbasis pemindaian untuk mencatat 
 
 ## Alur penerimaan buku
 
-1. Di **Pindai buku**, gunakan scanner USB atau pilih **Kamera → Mulai kamera**. Kode dibaca di perangkat; gambar kamera tidak dikirim ke penyedia metadata. ISBN dicocokkan dengan katalog lokal, lalu SLiMS jika dikonfigurasi, lalu [Open Library](https://openlibrary.org/dev/docs/api/books) dan Google Books.
+1. Di **Pindai buku**, gunakan scanner USB atau pilih **Kamera → Mulai kamera**. Kode dibaca di perangkat; gambar kamera tidak dikirim ke penyedia metadata. ISBN dicocokkan dengan katalog lokal, lalu indeks SIBI jika aktif, dan SLiMS utama jika dikonfigurasi. Dengan UNEJ sebagai SLiMS utama, UNIMED menjadi cadangan bawaan. Katalog SLiMS tambahan bisa digunakan bersama [Open Library](https://openlibrary.org/dev/docs/api/books) dan Google Books.
 2. ISBN juga dapat dimasukkan di formulir **Input manual**. Jika respons lambat, setelah tiga detik Anda dapat mengisi formulir sambil menunggu. Pencarian eksternal berhenti paling lambat setelah 12 detik. Hasil eksternal hanya melengkapi kolom kosong; bila ISBN sudah terdaftar, metadata katalog lokal digunakan untuk menambah eksemplar. Jika metadata tidak tersedia, ISBN tetap tersimpan di formulir. Untuk buku tanpa ISBN, biarkan kolom ISBN kosong.
-3. Jika edisi belum cocok, pilih **Cari judul di SLiMS** dari draf untuk membandingkan hasil tanpa mengulang pemindaian. Periksa tahun, penerbit, dan edisi sebelum memilih hasil.
+3. Jika edisi belum cocok, pilih **Cari judul di katalog** dari draf untuk membandingkan hasil tanpa mengulang pemindaian. Periksa tahun, penerbit, dan edisi sebelum memilih hasil.
 4. Setelah disimpan, setiap eksemplar memperoleh `copy_code` dan QR unik. Pilih **Buka antrean label QR** untuk mengunduh PDF. QR berisi kode eksemplar, bukan ISBN buatan; pindai kembali untuk inventaris atau sirkulasi.
 
 ### Mengoreksi katalog
@@ -119,7 +119,9 @@ Untuk preview RBAC lokal/E2E, cookie `scanlib-demo-role` dapat berisi `admin`, `
 | `NEXT_PUBLIC_SITE_URL` | Ya | URL aplikasi dan callback pemulihan kata sandi |
 | `SUPABASE_SECRET_KEY` | Hanya untuk tambah akun | Key `sb_secret_...`, hanya di server; dipakai untuk membuat akun melalui Supabase Auth Admin |
 | `SLIMS_OPAC_URL` | Tidak | URL OPAC publik SLiMS untuk pencarian ISBN dan judul; hanya dibaca di server |
-| `SLIMS_TITLE_FALLBACK_URL` | Tidak | URL OPAC cadangan khusus judul; default UNIMED jika katalog utama UNEJ. Setel kosong untuk menonaktifkan cadangan. |
+| `SLIMS_FALLBACK_URLS` | Tidak | Maksimal empat URL OPAC cadangan untuk ISBN dan judul, dipisahkan koma. Jika tidak disetel, UNIMED menjadi cadangan bawaan untuk UNEJ. Setel kosong untuk menonaktifkan seluruh cadangan. |
+| `SLIMS_ISBN_FALLBACK_URL`, `SLIMS_TITLE_FALLBACK_URL` | Tidak | Pengaturan lama untuk satu cadangan per jenis pencarian; hanya digunakan jika `SLIMS_FALLBACK_URLS` tidak disetel. |
+| `SIBI_TITLE_SEARCH_ENABLED` | Tidak | Setel `true` setelah migrasi SIBI diterapkan; mengaktifkan pengisian otomatis dari indeks ISBN SIBI dan menambah dua katalog SIBI untuk pencarian judul. |
 | `GOOGLE_BOOKS_API_KEY` | Tidak | Kuota fallback Google Books yang lebih stabil |
 | `SCANLIB_DEMO_MODE` | Tidak | Empty-state lokal tanpa koneksi database |
 
@@ -129,13 +131,28 @@ Untuk preview RBAC lokal/E2E, cookie `scanlib-demo-role` dapat berisi `admin`, `
 2. Terapkan migrasi hingga `supabase/migrations/202611250006_preserve_slims_without_isbn.sql` dengan `npx supabase@latest db push` agar sumber metadata SLiMS tersimpan, termasuk untuk buku tanpa ISBN.
 3. Contoh konfigurasi memakai [Perpustakaan Universitas Jember (UNEJ)](https://library.unej.ac.id/): `SLIMS_OPAC_URL=https://library.unej.ac.id/`. Simpan di `.env.local` dan mulai ulang server, atau setel di Vercel Project Settings → Environment Variables dan deploy ulang. URL HTTPS OPAC SLiMS lain dapat digunakan jika mendukung JSON-LD tanpa redirect; biarkan kosong untuk menonaktifkan SLiMS.
 4. Uji dengan *Laut Bercerita* karya Leila S. Chudori: [ISBN `9786024246945` di UNEJ](https://library.unej.ac.id/index.php?search=Search&JSONLD=true&isbn=9786024246945). Respons kecocokan berupa JSON dengan `@graph`, bukan halaman HTML. Satu ISBN dapat menunjuk ke lebih dari satu rekaman; periksa edisinya.
-5. Jika pindai ISBN tidak menemukan edisi yang benar, atau buku tidak memiliki ISBN, buka **Pindai buku → Input manual**. Ketik sebagian judul (minimal tiga karakter), klik **Cari judul di SLiMS**, dan gunakan **Berikutnya** untuk melihat halaman lain. Cocokkan penulis, penerbit, tahun dan ISBN sebelum memilih hasil. ISBN SLiMS yang kosong, tidak valid, atau ambigu tidak disalin. Pemilihan hasil hanya mengisi formulir; buku baru dicatat saat admin menekan **Simpan buku**.
+5. Jika pindai ISBN tidak menemukan edisi yang benar, atau buku tidak memiliki ISBN, buka **Pindai buku → Input manual**. Ketik sebagian judul (minimal tiga karakter), klik **Cari judul di katalog**, dan gunakan **Berikutnya** untuk melihat halaman lain. Cocokkan penulis, penerbit, tahun dan ISBN sebelum memilih hasil. ISBN dari katalog yang kosong, tidak valid, atau ambigu tidak disalin. Pemilihan hasil hanya mengisi formulir; buku baru dicatat saat admin menekan **Simpan buku**.
 
-Pada pemindaian, SLiMS mendapat prioritas dua detik, bukan batas waktu dua detik. Open Library dan Google Books tetap menjadi cadangan; hasil ISBN yang cocok dari SLiMS masih dapat dipakai sampai ada hasil lain atau batas total 12 detik tercapai.
+**Untuk SDIT dan TKIT:** pilih OPAC yang memiliki koleksi buku cerita anak, buku pelajaran SD, atau bacaan Islam anak. [Perpustakaan KPK](https://perpustakaan.kpk.go.id/) punya koleksi dongeng dan pendidikan karakter; [Perpustakaan UNJ](https://lib.unj.ac.id/slims2/) punya koleksi pendidikan anak dan bacaan anak. Keduanya ada di konfigurasi contoh bersama [UNIMED](https://library.unimed.ac.id/). Bila OPAC sekolah atau jaringan sekolah memiliki koleksi paling relevan, jadikan katalog utama lewat `SLIMS_OPAC_URL`.
 
-Untuk pencarian judul baru, UNEJ tetap utama. Jika tidak merespons dalam tiga detik atau responsnya tidak valid, Scanlib mencoba [SLiMS Universitas Negeri Medan (UNIMED)](https://library.unimed.ac.id/) dalam batas total 12 detik. Hasil kosong yang valid tidak memicu cadangan. Sumber hasil ditampilkan, dan tombol halaman tetap memakai katalog yang sama. Jika memakai OPAC utama selain UNEJ, tidak ada cadangan kecuali `SLIMS_TITLE_FALLBACK_URL` disetel ke OPAC HTTPS yang mendukung JSON-LD tanpa redirect. Cadangan ini tidak mengubah alur ISBN.
+```dotenv
+SLIMS_OPAC_URL=https://library.unej.ac.id/
+SLIMS_FALLBACK_URLS=https://perpustakaan.kpk.go.id/,https://lib.unj.ac.id/slims2/,https://library.unimed.ac.id/
+```
 
-Integrasi ini tidak mengimpor seluruh katalog atau menyinkronkan eksemplar dan peminjaman.
+Uji setiap OPAC dari server dengan menambahkan `index.php?search=Search&JSONLD=true&title=Dongeng` setelah URL dasarnya (atau tambahkan hanya bagian kueri jika URL sudah berakhir dengan `index.php`). Pastikan responsnya JSON dengan `@graph` tanpa redirect. Uji juga beberapa judul dan ISBN dari koleksi nyata sekolah sebelum mengaktifkan katalog. URL duplikat dan entri dengan format URL tidak valid dilewati.
+
+- **Pemindaian ISBN:** katalog lokal didahulukan, lalu indeks SIBI (jika aktif). Jika belum cocok, katalog SLiMS utama mendapat prioritas hingga dua detik. Jika belum cocok, semua SLiMS cadangan mulai dicari bersama Open Library, tanpa membatalkan katalog utama. Google Books tetap dicoba jika belum ada hasil. Scanlib memakai kecocokan ISBN pertama dan tidak menggabungkan metadata antarkatalog. Semua sumber eksternal berbagi batas total 12 detik.
+- **Pencarian judul:** Scanlib mencoba katalog utama lalu cadangan sesuai urutan jika hasil kosong, tidak valid, atau katalog lambat. Pencarian berhenti di katalog pertama yang memberi hasil, dalam batas total 12 detik. Gunakan pilihan **Katalog** untuk mencari langsung di katalog lain jika edisi yang tepat belum muncul. Tombol halaman tetap memakai katalog yang dipilih.
+
+### Mengaktifkan SIBI untuk ISBN dan pencarian judul
+
+1. Terapkan migrasi sampai `supabase/migrations/202611250009_preserve_sibi_without_isbn.sql` dengan `npx supabase@latest db push`.
+2. Setel `SIBI_TITLE_SEARCH_ENABLED=true` di `.env.local` lalu mulai ulang server, atau di Environment Variables Vercel lalu deploy ulang. SIBI memakai API publik [SIBI Kemendikdasmen](https://buku.kemendikdasmen.go.id/) tanpa API key dan tidak masuk ke daftar URL SLiMS.
+3. Di **Pindai buku**, pindai atau masukkan ISBN. Jika ISBN cocok persis di indeks SIBI, formulir terisi tanpa mengetik judul. Coba `9786021101254` (*Kring! Kring!*) atau `9786233881340` (*Bahasa Indonesia: Bergerak Bersama untuk SD/MI Kelas V (Edisi Revisi)*). Jika buku sudah terdaftar, data lokal tetap dipakai. Periksa data sebelum menekan **Simpan buku**.
+4. Jika ISBN tidak cocok atau buku tidak punya ISBN, gunakan **Cari judul di katalog** di formulir. Pilih **SIBI Buku Nonteks** atau **SIBI Buku Teks SD/MI**. Keduanya juga dicoba otomatis setelah katalog SLiMS jika belum ada hasil.
+
+Indeks SIBI mencakup metadata edisi PDF buku nonteks (termasuk koleksi transisi PAUD–SD) dan buku teks SD/MI. ISBN yang tidak valid atau digunakan untuk judul berbeda dilewati. Scan memakai snapshot `lib/books/data/sibi-isbn.json` dan tidak menghubungi API SIBI. Untuk penyegaran berkala, jalankan `npm run sync:sibi-isbn`, tinjau dan commit perubahan snapshot, lalu deploy ulang. Jika sinkronisasi gagal, snapshot sebelumnya tetap dipakai. Sinkronisasi ini tidak menambahkan buku atau eksemplar ke inventaris.
 
 ### Evaluasi 50 buku penerimaan
 
@@ -197,9 +214,10 @@ Rekomendasi deployment adalah Vercel dan Supabase pada region terdekat. Terapkan
    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_replace_me
    NEXT_PUBLIC_SITE_URL=https://scanlib-sooty.vercel.app
    SLIMS_OPAC_URL=https://library.unej.ac.id/
+   SLIMS_FALLBACK_URLS=https://perpustakaan.kpk.go.id/,https://lib.unj.ac.id/slims2/,https://library.unimed.ac.id/
    ```
 
-   `.env.local` di komputer tidak otomatis dikirim oleh deployment berbasis Git. Mengubah `NEXT_PUBLIC_` memerlukan build/deployment baru karena nilainya dimasukkan saat build. Tambahkan `SUPABASE_SECRET_KEY` sebagai variabel sensitif di environment tepercaya jika ingin mengaktifkan **Tambah akun**.
+   `.env.local` di komputer tidak otomatis dikirim oleh deployment berbasis Git. Mengubah `NEXT_PUBLIC_` memerlukan build/deployment baru karena nilainya dimasukkan saat build. Tambahkan `SUPABASE_SECRET_KEY` sebagai variabel sensitif di environment tepercaya jika ingin mengaktifkan **Tambah akun**. Aktifkan `SIBI_TITLE_SEARCH_ENABLED=true` hanya setelah migrasi SIBI diterapkan.
 4. Di Supabase Auth URL Configuration, atur Site URL ke URL produksi dan izinkan `https://scanlib-sooty.vercel.app/auth/callback` sebagai Redirect URL. Terapkan seluruh migrasi dan siapkan akun admin sesuai bagian Supabase Auth di atas. Site URL dipakai untuk tautan Auth/pemulihan kata sandi, bukan untuk mengganti routing `/` aplikasi.
 5. Setelah push ke `main`, periksa deployment baru di Vercel: commit SHA harus sesuai `git rev-parse HEAD`, build harus sukses, dan deployment harus menjadi **Production** untuk domain tersebut. Redeploy commit starter yang sama tetap menghasilkan halaman starter; pastikan sumbernya sudah berubah terlebih dahulu.
 

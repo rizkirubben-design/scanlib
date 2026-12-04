@@ -17,7 +17,7 @@ import { loginAction } from "@/app/(auth)/login/actions";
 import { updatePassword } from "@/app/(app)/reset-password/actions";
 import { getCirculationCopy } from "@/lib/data/circulation";
 import { findLocalBookByIsbn, findLocalBooksByIsbn } from "@/lib/data/inventory";
-import { searchSlimsByTitle } from "@/lib/books/slims";
+import { searchByTitle } from "@/lib/books/title-search";
 import { lookupExternalBook } from "@/lib/books/providers";
 import type { BookLookup, UserRole } from "@/lib/domain";
 
@@ -33,7 +33,7 @@ vi.mock("@/lib/data/inventory", () => ({
 }));
 vi.mock("@/lib/data/circulation", () => ({ getCirculationCopy: vi.fn() }));
 vi.mock("@/lib/books/providers", () => ({ lookupExternalBook: vi.fn() }));
-vi.mock("@/lib/books/slims", () => ({ searchSlimsByTitle: vi.fn() }));
+vi.mock("@/lib/books/title-search", () => ({ searchByTitle: vi.fn() }));
 vi.mock("@/lib/labels/pdf", () => ({ createLabelPdf: vi.fn() }));
 vi.mock("@/lib/labels/barcode", () => ({ renderBarcodePng: vi.fn() }));
 
@@ -85,7 +85,7 @@ describe("direct API and Server Action access", () => {
       expect(response.headers.get("Cache-Control")).toContain("no-store");
       expect(findLocalBookByIsbn).not.toHaveBeenCalled();
       expect(lookupExternalBook).not.toHaveBeenCalled();
-      expect(searchSlimsByTitle).not.toHaveBeenCalled();
+      expect(searchByTitle).not.toHaveBeenCalled();
       expect(findLocalBooksByIsbn).not.toHaveBeenCalled();
     }
   });
@@ -112,7 +112,8 @@ describe("direct API and Server Action access", () => {
     expect(lookupExternalBook).not.toHaveBeenCalled();
   });
 
-  const slimsCatalog = { id: "fallback", label: "SLiMS UNIMED (cadangan)" } as const;
+  const slimsCatalog = { id: "fallback-1111111111111111", label: "SLiMS UNIMED (cadangan)" } as const;
+  const catalogs = [slimsCatalog];
 
   it("validates title search before calling SLiMS and distinguishes errors from an empty page", async () => {
     session("admin");
@@ -120,9 +121,9 @@ describe("direct API and Server Action access", () => {
     for (const params of ["title=x", "title=Fisika&page=-1", "title=Fisika&page=1.5", "title=Fisika&catalog=https%3A%2F%2Fexample.org"]) {
       expect((await slimsSearch(request(params))).status).toBe(400);
     }
-    expect(searchSlimsByTitle).not.toHaveBeenCalled();
-    vi.mocked(searchSlimsByTitle).mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValueOnce(null).mockResolvedValueOnce({ items: [], page: 1, hasNext: false, catalog: slimsCatalog });
+    expect(searchByTitle).not.toHaveBeenCalled();
+    vi.mocked(searchByTitle).mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(null).mockResolvedValueOnce({ items: [], page: 1, hasNext: false, catalog: slimsCatalog, catalogs });
     expect((await slimsSearch(request("title=Fisika"))).status).toBe(503);
     expect((await slimsSearch(request("title=Fisika"))).status).toBe(503);
     const empty = await slimsSearch(request("title=Fisika"));
@@ -137,13 +138,13 @@ describe("direct API and Server Action access", () => {
       authors: [], publisher: null, publishYear: null, coverUrl: null, categoryId: null, localBookId: null };
     const noIsbn = { ...remote, title: "Unnumbered title", isbn13: null };
     const local: BookLookup = { ...remote, source: "local", localBookId: "existing", title: "Local title" };
-    vi.mocked(searchSlimsByTitle).mockResolvedValueOnce({ items: [remote, noIsbn], page: 2, hasNext: false, catalog: slimsCatalog });
+    vi.mocked(searchByTitle).mockResolvedValueOnce({ items: [remote, noIsbn], page: 2, hasNext: false, catalog: slimsCatalog, catalogs });
     vi.mocked(findLocalBooksByIsbn).mockResolvedValueOnce([local]);
-    const req = new NextRequest("http://localhost/api/slims/search?title=title&page=2&catalog=fallback");
+    const req = new NextRequest(`http://localhost/api/slims/search?title=title&page=2&catalog=${slimsCatalog.id}`);
     const res = await slimsSearch(req);
-    expect(await res.json()).toEqual({ items: [local, noIsbn], page: 2, hasNext: false, catalog: slimsCatalog });
+    expect(await res.json()).toEqual({ items: [local, noIsbn], page: 2, hasNext: false, catalog: slimsCatalog, catalogs });
     expect(res.headers.get("Cache-Control")).toContain("no-store");
-    expect(searchSlimsByTitle).toHaveBeenCalledWith("title", 2, req.signal, "fallback");
+    expect(searchByTitle).toHaveBeenCalledWith("title", 2, req.signal, slimsCatalog.id);
     expect(findLocalBooksByIsbn).toHaveBeenCalledWith([remote.isbn13]);
   });
 

@@ -50,11 +50,16 @@ it.each([
   { scenario: "missing ISBN", selected: "Arsip kota 1985", year: 1985, isbn: null },
   { scenario: "multiple ISBNs", selected: "Arsip kota 1992", year: 1992, isbn: "9780306406157 / 9780140327243" },
 ])("persists the chosen later-page edition without guessing an identifier or merging a similar title ($scenario)", async ({ selected, year, isbn }) => {
-  vi.stubEnv("SLIMS_OPAC_URL", "https://opac.example.test/");
+  vi.stubEnv("SLIMS_OPAC_URL", "https://primary.example.test/");
+  vi.stubEnv("SLIMS_FALLBACK_URLS", "https://empty.example.test/,https://opac.example.test/");
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
     const url = new URL(input, "http://localhost");
     if (url.pathname === "/api/slims/search") return search(new NextRequest(url, { signal: init?.signal ?? undefined }));
     if (url.pathname === "/api/similar-books") return similar(new NextRequest(url, { signal: init?.signal ?? undefined }));
+    if (url.host === "primary.example.test" || url.host === "empty.example.test") {
+      if (url.searchParams.has("page")) throw new Error("Unexpected catalog during pagination");
+      return Response.json({ "@graph": [] });
+    }
     if (url.host !== "opac.example.test") throw new Error("Unexpected network access");
     const page = Number(url.searchParams.get("page") ?? 1);
     return Response.json({ page, total_rows: 2, records_each_page: 1, "@graph": [page === 1
@@ -62,9 +67,9 @@ it.each([
       : { name: selected, isbn, author: "R. Putra", publisher: "Pustaka", datePublished: year }] });
   });
 
-  render(<ScanWorkbench categories={[category]} racks={[rack]} initialManual slimsEnabled />);
+  render(<ScanWorkbench categories={[category]} racks={[rack]} initialManual titleSearchEnabled />);
   fireEvent.change(screen.getByLabelText(/Judul .*wajib/), { target: { value: "Arsip" } });
-  fireEvent.click(screen.getByRole("button", { name: "Cari judul di SLiMS" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cari judul di katalog" }));
   fireEvent.click(await screen.findByRole("button", { name: "Berikutnya" }));
   fireEvent.click(await screen.findByRole("button", { name: /Arsip kota.*Tanpa ISBN terverifikasi/ }));
   expect(screen.getByLabelText(/ISBN-13 .*opsional/)).toHaveValue("");
@@ -85,4 +90,37 @@ it.each([
       metadata_source: "slims", is_manual_entry: false });
     expect(screen.getByAltText(`QR code ${row.copy_code}`)).toBeVisible();
   }
+}, 20_000);
+
+it("selects SIBI from the catalog picker and preserves its source when saving a book without an ISBN", async () => {
+  const title = "Bermain Tenda";
+  vi.stubEnv("SIBI_TITLE_SEARCH_ENABLED", "true");
+  vi.stubEnv("SLIMS_OPAC_URL", "https://primary.example.test/");
+  vi.stubEnv("SLIMS_FALLBACK_URLS", "");
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    const url = new URL(input, "http://localhost");
+    if (url.pathname === "/api/slims/search") return search(new NextRequest(url, { signal: init?.signal ?? undefined }));
+    if (url.pathname === "/api/similar-books") return similar(new NextRequest(url, { signal: init?.signal ?? undefined }));
+    if (url.host === "primary.example.test") return Response.json({ "@graph": [{ name: "Edisi lain" }] });
+    if (url.host === "api.buku.kemendikdasmen.go.id" && url.pathname.endsWith("/getNonTextBooks")) {
+      expect(url.searchParams.get("title")).toBe("Bermain");
+      return Response.json({ status: "success", totalSize: 1, results: [{ title, isbn: "", writer: "Enah Suminah" }] });
+    }
+    throw new Error("Unexpected network access");
+  });
+  render(<ScanWorkbench categories={[category]} racks={[rack]} initialManual titleSearchEnabled />);
+  fireEvent.change(screen.getByLabelText(/Judul .*wajib/), { target: { value: "Bermain" } });
+  fireEvent.click(screen.getByRole("button", { name: "Cari judul di katalog" }));
+  const picker = await screen.findByRole("combobox", { name: "Katalog" });
+  expect(screen.getByRole("option", { name: "SIBI Buku Teks SD/MI" })).toBeInTheDocument();
+  fireEvent.change(picker, { target: { value: "sibi-nonteks" } });
+  fireEvent.click(await screen.findByRole("button", { name: /Bermain Tenda.*Tanpa ISBN terverifikasi/ }));
+  expect(screen.getByText("SIBI")).toBeVisible();
+  expect(screen.getByLabelText(/ISBN-13 .*opsional/)).toHaveValue("");
+  expect((await db.query("select id from public.books where title = $1", [title])).rows).toHaveLength(0);
+
+  fireEvent.click(screen.getByRole("button", { name: "Simpan buku" }));
+  await screen.findByText("Eksemplar siap dilabeli");
+  const saved = await db.query("select isbn_13, metadata_source, is_manual_entry from public.books where title = $1", [title]);
+  expect(saved.rows).toEqual([{ isbn_13: null, metadata_source: "sibi", is_manual_entry: false }]);
 }, 20_000);

@@ -1,7 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { getApiAccess } from "@/lib/auth";
-import { searchSlimsByTitle } from "@/lib/books/slims";
+import { searchByTitle } from "@/lib/books/title-search";
 import { findLocalBooksByIsbn } from "@/lib/data/inventory";
+import { isTitleCatalogId } from "@/lib/domain";
 
 const headers = { "Cache-Control": "private, no-store" };
 
@@ -16,13 +17,17 @@ export async function GET(request: NextRequest) {
   const page = Number(params.get("page") ?? 1);
   const catalog = params.get("catalog");
   if (title.length < 3 || title.length > 300 || !Number.isSafeInteger(page) || page < 1 || page > 1_000_000 ||
-      (catalog !== null && catalog !== "primary" && catalog !== "fallback")) {
+      (catalog !== null && !isTitleCatalogId(catalog))) {
     return NextResponse.json({ message: "Judul, nomor halaman, atau pilihan katalog tidak valid." }, { status: 400, headers });
   }
 
   try {
-    const result = await searchSlimsByTitle(title, page, request.signal, catalog ?? undefined);
-    if (!result) return NextResponse.json({ message: "SLiMS belum dikonfigurasi." }, { status: 503, headers });
+    const result = await searchByTitle(title, page, request.signal, catalog ?? undefined);
+    if (!result) {
+      return catalog
+        ? NextResponse.json({ message: "Katalog ini tidak tersedia lagi. Mulai pencarian baru." }, { status: 404, headers })
+        : NextResponse.json({ message: "Pencarian katalog belum dikonfigurasi." }, { status: 503, headers });
+    }
 
     // As with a scan, use local metadata for an ISBN already in inventory.
     const isbns = result.items.flatMap((book) => book.isbn13 ? [book.isbn13] : []);

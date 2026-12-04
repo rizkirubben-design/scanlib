@@ -30,6 +30,7 @@ export default defineConfig({
     env: {
       ...process.env,
       SCANLIB_DEMO_MODE: "true",
+      SIBI_TITLE_SEARCH_ENABLED: "true",
       SCANLIB_DIST_DIR: ".next-e2e",
     },
   },

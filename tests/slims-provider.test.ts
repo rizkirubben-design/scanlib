@@ -1,13 +1,17 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lookupExternalBook } from "@/lib/books/providers";
-import { lookupSlimsBook, searchSlimsByTitle } from "@/lib/books/slims";
+import { lookupSlimsBook } from "@/lib/books/slims";
+import { searchByTitle as searchSlimsByTitle } from "@/lib/books/title-search";
 
 const isbn = "9780306406157";
 const opac = "https://library.example.org/slims/";
 const unej = "https://library.unej.ac.id/";
 const unimed = "https://library.unimed.ac.id/";
-const fallbackCatalog = { id: "fallback", label: "SLiMS UNIMED (cadangan)" };
+const kpk = "https://perpustakaan.kpk.go.id/";
+const unj = "https://lib.unj.ac.id/slims2/";
+const fallbackId = expect.stringMatching(/^fallback-[a-f0-9]{16}$/);
+const fallbackCatalog = { id: fallbackId, label: "SLiMS UNIMED (cadangan)" };
 const openLibrary = { ["ISBN:" + isbn]: { title: "Open Library match" } };
 const googleBooks = { items: [{ volumeInfo: {
   title: "Google Books match", industryIdentifiers: [{ identifier: isbn }],
@@ -26,8 +30,11 @@ function stall(_url: string | URL | Request, init?: RequestInit) {
 
 beforeEach(() => {
   vi.stubEnv("SLIMS_OPAC_URL", opac);
+  vi.stubEnv("SLIMS_FALLBACK_URLS", undefined);
+  vi.stubEnv("SLIMS_ISBN_FALLBACK_URL", undefined);
   vi.stubEnv("SLIMS_TITLE_FALLBACK_URL", undefined);
   vi.stubEnv("GOOGLE_BOOKS_API_KEY", undefined);
+  vi.stubEnv("SIBI_TITLE_SEARCH_ENABLED", undefined);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -37,6 +44,26 @@ afterEach(() => {
 });
 
 describe("SLiMS ISBN lookup", () => {
+  it("races several backups and finds a children's book at KPK after an empty ISBN-13 response", async () => {
+    const childrenIsbn = "9786232545410";
+    vi.stubEnv("SLIMS_FALLBACK_URLS", [unimed, kpk, unj].join(","));
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.origin === new URL(kpk).origin) {
+        return url.searchParams.get("isbn") === "978-623-254-541-0"
+          ? slimsResponse({ isbn: "978-623-254-541-0", name: "Gajah Kuning Kecil" }) : new Response("");
+      }
+      if (url.origin === new URL(unimed).origin) return new Response(null, { status: 503 });
+      return url.searchParams.has("isbn") ? slimsResponse({ isbn, name: "Wrong edition" }) : Response.json({});
+    });
+    vi.stubGlobal("fetch", fetcher);
+    await expect(lookupExternalBook(childrenIsbn)).resolves.toMatchObject({
+      isbn13: childrenIsbn, title: "Gajah Kuning Kecil", source: "slims",
+    });
+    expect(fetcher.mock.calls.map(([input]) => new URL(String(input)).origin)).toEqual(
+      expect.arrayContaining([new URL(unimed).origin, new URL(kpk).origin, new URL(unj).origin]),
+    );
+  });
   it("looks up the public JSON-LD feed first and maps an exact edition, ignoring earlier unrelated records", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(slimsResponse(
       { isbn: "9780140327243", name: "Different edition" },
@@ -239,18 +266,48 @@ describe("SLiMS ISBN lookup", () => {
 });
 
 describe("SLiMS title search", () => {
-  it.each([
-    () => slimsResponse({ name: "Fisika" }),
-    () => slimsResponse(),
-    () => new Response(""),
-  ])("uses a valid UNEJ response without contacting the fallback, even if empty", async (response) => {
+  it("uses a matching UNEJ response without contacting backups", async () => {
     vi.stubEnv("SLIMS_OPAC_URL", unej);
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(response());
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(slimsResponse({ name: "Fisika" }));
     vi.stubGlobal("fetch", fetcher);
     await expect(searchSlimsByTitle("Fisika", 1, new AbortController().signal)).resolves.toMatchObject({
       page: 1, catalog: { id: "primary", label: "SLiMS UNEJ" },
     });
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips empty or failing catalogs in order and pins later pages to the source even if reordered", async () => {
+    vi.stubEnv("SLIMS_OPAC_URL", unej);
+    vi.stubEnv("SLIMS_FALLBACK_URLS", [unej + "index.php", "invalid", kpk, unimed, kpk, unj].join(","));
+    vi.stubEnv("SLIMS_TITLE_FALLBACK_URL", opac);
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(""))
+      .mockResolvedValueOnce(new Response(""))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ page: 1, total_rows: 2, records_each_page: 1, "@graph": [{ name: "Keli kelinci" }] }))
+      .mockResolvedValueOnce(Response.json({ page: 2, total_rows: 2, records_each_page: 1, "@graph": [{ name: "Keli kelinci II" }] }));
+    vi.stubGlobal("fetch", fetcher);
+    const signal = new AbortController().signal;
+    const first = await searchSlimsByTitle("Keli kelinci", 1, signal);
+    expect(first).toMatchObject({
+      items: [{ title: "Keli kelinci", isbn13: null }], hasNext: true,
+      catalog: { id: fallbackId, label: "SLiMS UNJ (cadangan)" },
+      catalogs: [
+        { label: "SLiMS UNEJ" }, { label: "SLiMS KPK (cadangan)" },
+        { label: "SLiMS UNIMED (cadangan)" }, { label: "SLiMS UNJ (cadangan)" },
+      ],
+    });
+    expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).origin)).toEqual(
+      [unej, kpk, unimed, unj].map((url) => new URL(url).origin),
+    );
+    vi.stubEnv("SLIMS_FALLBACK_URLS", [unj, kpk, unimed].join(","));
+    await expect(searchSlimsByTitle("Keli kelinci", 2, signal, first!.catalog.id)).resolves.toMatchObject({
+      catalog: first!.catalog, items: [{ title: "Keli kelinci II" }], hasNext: false,
+    });
+    expect(fetcher.mock.lastCall?.[0]).toBe(unj + "index.php?search=Search&JSONLD=true&title=Keli+kelinci&page=2");
+    vi.stubEnv("SLIMS_FALLBACK_URLS", unimed);
+    await expect(searchSlimsByTitle("Keli kelinci", 2, signal, first!.catalog.id)).resolves.toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(5);
   });
 
   it("aborts a stalled primary after three seconds and tries the original query at UNIMED", async () => {
@@ -314,7 +371,7 @@ describe("SLiMS title search", () => {
     await expect(searchSlimsByTitle("Fisika", 1, signal)).rejects.toThrow("SLiMS OPAC unavailable");
     expect(fetcher).toHaveBeenCalledTimes(1);
     vi.stubEnv("SLIMS_TITLE_FALLBACK_URL", opac);
-    await expect(searchSlimsByTitle("Fisika", 1, signal)).resolves.toMatchObject({ catalog: { id: "fallback" }, items: [] });
+    await expect(searchSlimsByTitle("Fisika", 1, signal)).resolves.toMatchObject({ catalog: { id: fallbackId }, items: [] });
     expect(fetcher.mock.calls[2][0]).toBe(opac + "index.php?search=Search&JSONLD=true&title=Fisika");
   });
 

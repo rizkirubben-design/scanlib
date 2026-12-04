@@ -18,22 +18,25 @@ const catalog = { id: "primary", label: "SLiMS UNEJ" };
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
 
 describe("inventory intake", () => {
-  it.each([false, true])("looks up a complete USB ISBN once (Enter suffix: %s)", async (enter) => {
-    vi.useFakeTimers();
-    vi.stubGlobal("fetch", vi.fn(async () => respond(book)));
-    render(<ScanWorkbench {...references} />);
-    enterCode("978030");
-    await act(() => vi.advanceTimersByTimeAsync(500));
-    expect(fetch).not.toHaveBeenCalled();
-    enterCode(isbn);
-    if (enter) fireEvent.submit(scanField().closest("form")!);
-    await act(() => vi.advanceTimersByTimeAsync(500));
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch).toHaveBeenCalledWith(`/api/lookup?code=${isbn}`, expect.anything());
-    expect(screen.getByLabelText(/Judul .*wajib/)).toHaveValue(book.title);
-    expect(screen.getByLabelText(/Penulis .*opsional/)).toHaveValue(book.authors[0]);
-    expect(createInventoryAction).not.toHaveBeenCalled();
-  });
+  it.each([[false, "open_library"], [true, "open_library"], [true, "sibi"]] as const)(
+    "fills the form from one USB ISBN lookup (Enter: %s, source: %s)", async (enter, source) => {
+      vi.useFakeTimers();
+      vi.stubGlobal("fetch", vi.fn(async () => respond({ ...book, source })));
+      render(<ScanWorkbench {...references} />);
+      enterCode("978030");
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(fetch).not.toHaveBeenCalled();
+      enterCode(isbn);
+      if (enter) fireEvent.submit(scanField().closest("form")!);
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(fetch).toHaveBeenCalledWith(`/api/lookup?code=${isbn}`, expect.anything());
+      expect(screen.getByLabelText(/Judul .*wajib/)).toHaveValue(book.title);
+      expect(screen.getByLabelText(/Penulis .*opsional/)).toHaveValue(book.authors[0]);
+      if (source === "sibi") expect(screen.getByText("SIBI", { exact: true })).toBeInTheDocument();
+      expect(createInventoryAction).not.toHaveBeenCalled();
+    },
+  );
 
   it("shows SLiMS attribution, previews the cover directly, and saves the source", async () => {
     const coverUrl = "https://library.example.org/slims/images/docs/fisika.jpg";
@@ -55,21 +58,23 @@ describe("inventory intake", () => {
 
   it("offers SLiMS without linking the intake draft to LONTAR", () => {
     vi.useFakeTimers();
-    render(<ScanWorkbench {...references} initialManual slimsEnabled />);
+    render(<ScanWorkbench {...references} initialManual titleSearchEnabled />);
     fireEvent.change(screen.getByLabelText(/Judul .*wajib/), { target: { value: "Kota & laut" } });
     const lontarLink = () => screen.queryByRole("link", { name: /lontar/i });
     expect(lontarLink()).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/ISBN-13 .*opsional/), { target: { value: isbn } });
     expect(lontarLink()).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Cari judul di SLiMS" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Cari judul di katalog" })).toBeEnabled();
   });
 
   it("finds ISBN-less SLiMS titles on a later page and saves only the selected edition", async () => {
     const candidate = { ...book, source: "slims", isbn13: null, title: "Arsip kota", publisher: "Pustaka", publishYear: 1985 };
-    const fallback = { id: "fallback", label: "SLiMS UNIMED (cadangan)" };
+    const fallback = { id: "fallback-1111111111111111", label: "SLiMS UNIMED (cadangan)" };
+    const secondBackup = { id: "fallback-2222222222222222", label: "SLiMS KPK (cadangan)" };
+    const catalogs = [catalog, fallback, secondBackup];
     const pages = [
-      { items: [{ ...candidate, title: "Arsip sekolah" }], page: 1, hasNext: true, catalog: fallback },
-      { items: [candidate], page: 2, hasNext: false, catalog: fallback },
+      { items: [{ ...candidate, title: "Arsip sekolah" }], page: 1, hasNext: true, catalog: fallback, catalogs },
+      { items: [candidate], page: 2, hasNext: false, catalog: fallback, catalogs },
     ];
     const localEdition = { book_id: "earlier", title: "Arsip kota edisi pertama", author: "D. Putra", copy_count: 1, category_id: "category", isbn_13: null };
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
@@ -77,13 +82,16 @@ describe("inventory intake", () => {
       if (pathname === "/api/similar-books") {
         return respond({ items: searchParams.get("title") === candidate.title ? [localEdition] : [] });
       }
+      if (searchParams.get("catalog") === secondBackup.id) {
+        return respond({ items: [], page: 1, hasNext: false, catalog: secondBackup, catalogs });
+      }
       return respond(pages[Number(searchParams.get("page")) - 1]);
     });
     vi.stubGlobal("fetch", fetcher);
     vi.mocked(createInventoryAction).mockResolvedValueOnce({ ok: true, data: { bookId: "one", copies: [] } });
-    render(<ScanWorkbench {...references} initialManual slimsEnabled />);
+    render(<ScanWorkbench {...references} initialManual titleSearchEnabled />);
     const title = screen.getByLabelText(/Judul .*wajib/);
-    const search = () => screen.getByRole("button", { name: "Cari judul di SLiMS" });
+    const search = () => screen.getByRole("button", { name: "Cari judul di katalog" });
     expect(search()).toBeDisabled();
     fireEvent.change(title, { target: { value: "Arsip" } });
     fireEvent.change(screen.getByLabelText(/ISBN-13 .*opsional/), { target: { value: "9780306406158" } });
@@ -96,8 +104,14 @@ describe("inventory intake", () => {
     expect(await screen.findByRole("button", { name: /Arsip kota/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sebelumnya" }));
     expect(await screen.findByRole("button", { name: /Arsip sekolah/ })).toBeInTheDocument();
-    expect(fetcher).toHaveBeenCalledWith("/api/slims/search?title=Arsip&page=2&catalog=fallback", expect.anything());
-    expect(fetcher).toHaveBeenCalledWith("/api/slims/search?title=Arsip&page=1&catalog=fallback", expect.anything());
+    expect(fetcher).toHaveBeenCalledWith(`/api/slims/search?title=Arsip&page=2&catalog=${fallback.id}`, expect.anything());
+    expect(fetcher).toHaveBeenCalledWith(`/api/slims/search?title=Arsip&page=1&catalog=${fallback.id}`, expect.anything());
+    const picker = screen.getByRole("combobox", { name: "Katalog" });
+    fireEvent.change(picker, { target: { value: secondBackup.id } });
+    await screen.findByText(/Tidak ada judul yang cocok di SLiMS KPK/);
+    expect(fetcher).toHaveBeenCalledWith(`/api/slims/search?title=Arsip&page=1&catalog=${secondBackup.id}`, expect.anything());
+    fireEvent.change(picker, { target: { value: fallback.id } });
+    await screen.findByRole("button", { name: /Arsip sekolah/ });
     fireEvent.click(screen.getByRole("button", { name: "Berikutnya" }));
     fireEvent.click(await screen.findByRole("button", { name: /Arsip kota/ }));
     expect(title).toHaveValue(candidate.title);
@@ -117,11 +131,11 @@ describe("inventory intake", () => {
     const local = { book_id: "existing", title, author: "D. Putra", isbn_13: null, copy_count: 2, category_id: "category" };
     vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url) => String(url).startsWith("/api/similar-books?")
       ? respond({ items: [local] })
-      : respond({ page: 1, hasNext: false, catalog, items: [{ ...book, source: "slims", isbn13: null, title }] })));
-    render(<ScanWorkbench {...references} initialManual slimsEnabled />);
+      : respond({ page: 1, hasNext: false, catalog, catalogs: [catalog], items: [{ ...book, source: "slims", isbn13: null, title }] })));
+    render(<ScanWorkbench {...references} initialManual titleSearchEnabled />);
     fireEvent.change(screen.getByLabelText(/Judul .*wajib/), { target: { value: title } });
     await screen.findByRole("button", { name: /Arsip kota.*2 kopi/ });
-    fireEvent.click(screen.getByRole("button", { name: "Cari judul di SLiMS" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cari judul di katalog" }));
     fireEvent.click(await screen.findByRole("button", { name: /Arsip kota.*Tanpa ISBN terverifikasi/ }));
     fireEvent.click(screen.getByRole("button", { name: /Arsip kota.*2 kopi/ }));
     expect(screen.getByText("Judul sudah terdaftar")).toBeVisible();
@@ -134,16 +148,16 @@ describe("inventory intake", () => {
     vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockImplementation(async (url) => {
       if (String(url).startsWith("/api/lookup?")) return respond({ isbn13: isbn }, 404);
       if (String(url).startsWith("/api/similar-books?")) return respond({ items: [] });
-      return respond({ page: 1, hasNext: false, catalog, items: [
+      return respond({ page: 1, hasNext: false, catalog, catalogs: [catalog], items: [
         { ...candidate, title: "Edisi lain", isbn13: "9780140327243" }, candidate,
       ] });
     }));
-    render(<ScanWorkbench {...references} slimsEnabled />);
+    render(<ScanWorkbench {...references} titleSearchEnabled />);
     enterCode(isbn);
     fireEvent.submit(scanField().closest("form")!);
     const title = await screen.findByLabelText(/Judul .*wajib/);
     fireEvent.change(title, { target: { value: "Fisika" } });
-    fireEvent.click(screen.getByRole("button", { name: "Cari judul di SLiMS" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cari judul di katalog" }));
     expect(await screen.findByRole("button", { name: /Edisi lain/ })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: /Fisika klasik/ }));
     expect(title).toHaveValue(candidate.title);
@@ -154,13 +168,13 @@ describe("inventory intake", () => {
   it("can select the edition in hand after an ISBN hit without clearing the intake draft", async () => {
     const original = { ...book, source: "slims", publishYear: 2017 };
     vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (input) => String(input).startsWith("/api/lookup?")
-      ? respond(original) : respond({ page: 1, hasNext: false, catalog, items: [original, { ...original, publishYear: 2025 }] })));
-    render(<ScanWorkbench {...references} slimsEnabled />);
+      ? respond(original) : respond({ page: 1, hasNext: false, catalog, catalogs: [catalog], items: [original, { ...original, publishYear: 2025 }] })));
+    render(<ScanWorkbench {...references} titleSearchEnabled />);
     enterCode(isbn);
     fireEvent.submit(scanField().closest("form")!);
     expect(await screen.findByLabelText(/Tahun terbit .*opsional/)).toHaveValue(2017);
     fireEvent.change(screen.getByLabelText("Jumlah kopi"), { target: { value: "2" } });
-    fireEvent.click(screen.getByRole("button", { name: "Cari judul di SLiMS" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cari judul di katalog" }));
     fireEvent.click(await screen.findByRole("button", { name: /Fisika.*2025/ }));
     expect(screen.getByLabelText(/Tahun terbit .*opsional/)).toHaveValue(2025);
     expect(screen.getByLabelText(/ISBN-13 .*opsional/)).toHaveValue(isbn);
@@ -175,17 +189,17 @@ describe("inventory intake", () => {
       return String(url).includes("Lama") ? pending.promise : respond({}, 503);
     });
     vi.stubGlobal("fetch", fetcher);
-    render(<ScanWorkbench {...references} initialManual slimsEnabled />);
+    render(<ScanWorkbench {...references} initialManual titleSearchEnabled />);
     const title = screen.getByLabelText(/Judul .*wajib/);
-    const search = () => fireEvent.click(screen.getByRole("button", { name: "Cari judul di SLiMS" }));
+    const search = () => fireEvent.click(screen.getByRole("button", { name: "Cari judul di katalog" }));
     fireEvent.change(title, { target: { value: "Lama" } });
     search();
     const signal = fetcher.mock.calls[0][1]?.signal;
     fireEvent.change(title, { target: { value: "Baru" } });
     expect(signal?.aborted).toBe(true);
     search();
-    await screen.findByText(/Pencarian SLiMS gagal/);
-    await act(async () => pending.resolve(respond({ items: [book], page: 1, hasNext: false, catalog })));
+    await screen.findByText(/Pencarian judul gagal/);
+    await act(async () => pending.resolve(respond({ items: [book], page: 1, hasNext: false, catalog, catalogs: [catalog] })));
     expect(screen.queryByRole("button", { name: /Fisika/ })).not.toBeInTheDocument();
     expect(title).toHaveValue("Baru");
   });

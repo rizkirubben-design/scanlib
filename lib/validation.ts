@@ -28,7 +28,7 @@ export const createInventorySchema = z.object({
   condition: bookConditionSchema,
   quantity: z.number().int().min(1).max(100),
   isManualEntry: z.boolean(),
-  metadataSource: z.enum(["manual", "slims", "open_library", "google_books"]),
+  metadataSource: z.enum(["manual", "slims", "sibi", "open_library", "google_books"]),
 });
 
 export const deleteBookSchema = z.object({ bookId: z.uuid() });

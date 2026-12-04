@@ -1,15 +1,21 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import { parse } from "isbn3";
-import type { BookLookup, SlimsTitleCatalog, SlimsTitlePage } from "@/lib/domain";
+import type { BookLookup, TitleCatalogId } from "@/lib/domain";
 import { normalizeIsbn } from "@/lib/isbn";
-import { EXTERNAL_DEADLINE_MS, parseYear } from "./metadata";
+import { parseYear } from "./metadata";
 
 // A fuzzy engine can return many near matches. Never crawl the catalog on a scan.
 const MAX_ISBN_PAGES = 3;
 const UNEJ_OPAC = "https://library.unej.ac.id/index.php";
 const UNIMED_OPAC = "https://library.unimed.ac.id/index.php";
-const TITLE_PRIMARY_TIMEOUT_MS = 3_000;
+const UNJ_OPAC = "https://lib.unj.ac.id/slims2/index.php";
+const KPK_OPAC = "https://perpustakaan.kpk.go.id/index.php";
+const CATALOG_NAMES = new Map([
+  [UNEJ_OPAC, "UNEJ"], [UNIMED_OPAC, "UNIMED"], [UNJ_OPAC, "UNJ"], [KPK_OPAC, "KPK"],
+]);
+const MAX_FALLBACK_CATALOGS = 4;
 
 function getSearchUrl(configuredEndpoint?: string) {
   const endpoint = configuredEndpoint?.trim();
@@ -35,15 +41,27 @@ function isOpac(url: URL, endpoint: string) {
   return url.origin + url.pathname === endpoint;
 }
 
-function getTitleFallbackUrl(primary: URL) {
-  const endpoint = process.env.SLIMS_TITLE_FALLBACK_URL ?? (isOpac(primary, UNEJ_OPAC) ? UNIMED_OPAC : undefined);
-  try {
-    const fallback = getSearchUrl(endpoint);
-    return fallback && fallback.href !== primary.href ? fallback : null;
-  } catch {
-    // An invalid optional endpoint must not disable the primary catalog.
-    return null;
+function getFallbackUrls(primary: URL, legacyEndpoint?: string) {
+  const endpoints = process.env.SLIMS_FALLBACK_URLS ?? legacyEndpoint ?? (isOpac(primary, UNEJ_OPAC) ? UNIMED_OPAC : "");
+  const seen = new Set([primary.href]);
+  const urls: URL[] = [];
+  for (const endpoint of endpoints.split(",")) {
+    try {
+      const url = getSearchUrl(endpoint);
+      if (!url || seen.has(url.href)) continue;
+      seen.add(url.href);
+      urls.push(url);
+      if (urls.length === MAX_FALLBACK_CATALOGS) break;
+    } catch {
+      // An invalid optional endpoint must not disable the other catalogs.
+    }
   }
+  return urls;
+}
+
+function fallbackCatalogId(url: URL): TitleCatalogId {
+  // Pin pages to the endpoint, not its position in the configured list.
+  return `fallback-${createHash("sha256").update(url.href).digest("hex").slice(0, 16)}`;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -93,10 +111,10 @@ async function fetchPage(url: URL, page: number, signal: AbortSignal) {
     cache: "no-store", redirect: "error", signal,
   });
   if (!response.ok) throw new Error("SLiMS OPAC unavailable");
-  // UNEJ's OPAC returns 200 with zero bytes for an empty search. A literal
+  // UNEJ and KPK return 200 with zero bytes for an empty search. A literal
   // miss must not prevent trying the next ISBN format. Keep other errors distinct.
   const body = await response.text();
-  if (body === "" && response.status === 200 && isOpac(url, UNEJ_OPAC)) {
+  if (body === "" && response.status === 200 && (isOpac(url, UNEJ_OPAC) || isOpac(url, KPK_OPAC))) {
     return { records: [], hasNext: false };
   }
   const data = asRecord(JSON.parse(body));
@@ -133,7 +151,16 @@ function compatibleMetadata(a: BookLookup, b: BookLookup) {
     (!a.authors.length || !b.authors.length || a.authors.join(", ") === b.authors.join(", "));
 }
 
-async function fetchTitlePage(url: URL, title: string, page: number, id: SlimsTitleCatalog, signal: AbortSignal): Promise<SlimsTitlePage> {
+function titleCatalog(endpoint: URL, id: TitleCatalogId) {
+  const path = endpoint.pathname.slice(0, -"/index.php".length);
+  const name = `SLiMS ${CATALOG_NAMES.get(endpoint.origin + endpoint.pathname) ?? endpoint.host + path}`;
+  return {
+    option: { id, label: id === "primary" ? name : `${name} (cadangan)` },
+    search: (title: string, page: number, signal: AbortSignal) => fetchTitlePage(new URL(endpoint), title, page, signal),
+  };
+}
+
+async function fetchTitlePage(url: URL, title: string, page: number, signal: AbortSignal) {
   url.searchParams.set("title", title);
   const { records, hasNext } = await fetchPage(url, page, signal);
   const items = records.map((record) => {
@@ -141,35 +168,35 @@ async function fetchTitlePage(url: URL, title: string, page: number, id: SlimsTi
     // Don't guess an edition when an entry lists several different ISBNs.
     return mapRecord(record, isbns.length === 1 ? isbns[0] : null, url);
   }).filter((book) => book !== null);
-  const name = isOpac(url, UNEJ_OPAC) ? "SLiMS UNEJ" : isOpac(url, UNIMED_OPAC) ? "SLiMS UNIMED" : "SLiMS";
-  return { items, page, hasNext, catalog: { id, label: id === "fallback" ? `${name} (cadangan)` : name } };
+  return { items, hasNext };
 }
 
-export async function searchSlimsByTitle(
-  title: string, page: number, requestSignal: AbortSignal, catalog?: SlimsTitleCatalog,
-): Promise<SlimsTitlePage | null> {
+export function getSlimsTitleCatalogs() {
   const primary = getSearchUrl(process.env.SLIMS_OPAC_URL);
-  if (!primary) return null;
-
-  const signal = AbortSignal.any([requestSignal, AbortSignal.timeout(EXTERNAL_DEADLINE_MS)]);
-  const fallback = getTitleFallbackUrl(primary);
-  if (catalog === "fallback") return fallback ? fetchTitlePage(fallback, title, page, "fallback", signal) : null;
-  // A page from another catalog is not a continuation of the current results.
-  if (!fallback || catalog === "primary" || page > 1) return fetchTitlePage(primary, title, page, "primary", signal);
-
-  try {
-    const primarySignal = AbortSignal.any([signal, AbortSignal.timeout(TITLE_PRIMARY_TIMEOUT_MS)]);
-    return await fetchTitlePage(primary, title, page, "primary", primarySignal);
-  } catch {
-    signal.throwIfAborted();
-    return fetchTitlePage(fallback, title, page, "fallback", signal);
-  }
+  return primary ? [
+    titleCatalog(primary, "primary"),
+    ...getFallbackUrls(primary, process.env.SLIMS_TITLE_FALLBACK_URL)
+      .map((url) => titleCatalog(url, fallbackCatalogId(url))),
+  ] : [];
 }
 
 export async function lookupSlimsBook(isbn13: string, signal: AbortSignal) {
-  const url = getSearchUrl(process.env.SLIMS_OPAC_URL);
-  if (!url) return null;
+  const primary = getSearchUrl(process.env.SLIMS_OPAC_URL);
+  return primary ? lookupSlimsBookAt(isbn13, primary, signal) : null;
+}
 
+export function lookupSlimsFallbackBooks(isbn13: string, signal: AbortSignal) {
+  try {
+    const primary = getSearchUrl(process.env.SLIMS_OPAC_URL);
+    return primary ? getFallbackUrls(primary, process.env.SLIMS_ISBN_FALLBACK_URL)
+      .map((url) => lookupSlimsBookAt(isbn13, url, signal)) : [];
+  } catch {
+    // A malformed primary is already reported by lookupSlimsBook.
+    return [];
+  }
+}
+
+async function lookupSlimsBookAt(isbn13: string, url: URL, signal: AbortSignal) {
   // Some SLiMS search engines compare the stored ISBN verbatim, including hyphens.
   const formatted = parse(isbn13);
   const candidates = new Set([isbn13, formatted?.isbn13h]);
