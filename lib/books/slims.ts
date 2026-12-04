@@ -16,6 +16,9 @@ const CATALOG_NAMES = new Map([
   [UNEJ_OPAC, "UNEJ"], [UNIMED_OPAC, "UNIMED"], [UNJ_OPAC, "UNJ"], [KPK_OPAC, "KPK"],
 ]);
 const MAX_FALLBACK_CATALOGS = 4;
+// Public SLiMS OPAC used for title search when nothing is configured (e.g. a bare Vercel project).
+// An explicitly empty SLIMS_OPAC_URL disables SLiMS; this default only applies when it is unset.
+const DEFAULT_TITLE_OPAC = UNIMED_OPAC;
 
 function getSearchUrl(configuredEndpoint?: string) {
   const endpoint = configuredEndpoint?.trim();
@@ -172,7 +175,8 @@ async function fetchTitlePage(url: URL, title: string, page: number, signal: Abo
 }
 
 export function getSlimsTitleCatalogs() {
-  const primary = getSearchUrl(process.env.SLIMS_OPAC_URL);
+  const configured = process.env.SLIMS_OPAC_URL;
+  const primary = getSearchUrl(configured === undefined ? DEFAULT_TITLE_OPAC : configured);
   return primary ? [
     titleCatalog(primary, "primary"),
     ...getFallbackUrls(primary, process.env.SLIMS_TITLE_FALLBACK_URL)

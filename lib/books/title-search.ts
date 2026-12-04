@@ -5,6 +5,17 @@ import { EXTERNAL_DEADLINE_MS } from "./metadata";
 import { getSibiTitleCatalogs } from "./sibi";
 import { getSlimsTitleCatalogs } from "./slims";
 
+// Whether the title-search button should be offered at all.
+export function hasTitleCatalogs() {
+  const sibi = getSibiTitleCatalogs();
+  // An invalid SLiMS setting must not hide the independent SIBI catalogs.
+  try {
+    return getSlimsTitleCatalogs().length > 0 || sibi.length > 0;
+  } catch {
+    return sibi.length > 0;
+  }
+}
+
 export async function searchByTitle(
   title: string, page: number, requestSignal: AbortSignal, catalog?: TitleCatalogId,
 ): Promise<TitleSearchResult | null> {
